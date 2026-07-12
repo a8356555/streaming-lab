@@ -68,19 +68,44 @@ Writing the boundaries down is the point of a correctness lab, not an admission.
   (append-only + algebraic GMV makes exact-once less critical for the metric), and
   the reconciliation job + CH-side dedup strategy are explicit Phase 2/roadmap work.
 
-## Phase 2 — Chaos + naive comparison (placeholder)
+## Phase 2 — Chaos + naive comparison
 
-> The killer table lives here: scenario × naive/correct × error rate.
+Every row asserts BOTH sides: the broken/naive path is asserted to produce the
+wrong number (not a silent pass), and the correct/fixed path is asserted exact.
+Single-run snapshot numbers; the assertions are invariant.
 
-| scenario | correct-mode error | naive-mode error | when it diverges |
-|---|---|---|---|
-| late events | _TBD_ | _TBD_ | _TBD_ |
-| duplicate (producer retry) | _TBD_ | _TBD_ | _TBD_ |
-| out-of-order (partition skew) | _TBD_ | _TBD_ | _TBD_ |
-| commit-time kill (multi-point) | _TBD_ | _TBD_ | _TBD_ |
-| drift injection (CH-only MV change) | _TBD_ | _TBD_ | _TBD_ |
+### Killer table: scenario × broken/naive vs correct/fixed
 
-> TODO(Alan): interpretation + the one production incident pattern each row explains.
+| scenario | broken / naive | correct / fixed | mechanism | test |
+|---|---|---|---|---|
+| crash at commit point (real SIGKILL, same point both paths) | naive lake = **30,000 / 50,000 → 40% permanent loss** | correct lake = **50,000 = ground truth (0% loss)** | offset-in-snapshot vs consumer-group offset | test_chaos_crash_naive_vs_correct |
+| late event (event_time 5000ms behind max) | window W=1000: seam = **ground truth − 1 (late event dropped)** | conservative W=8000: seam = **ground truth (0 dropped)** | T conservative rollback (ADR-002) | test_chaos_late_events |
+| duplicate (producer retry, 2,000 dups) | raw row count = **22,000 (+10% over-count)** | distinct event_id = **20,000 = ground truth** | dedup by event_id (ADR-005) | test_chaos_duplicate |
+| drift (CH MV relabels cancel→create) | drift: CH GMV = **5,007,271.25 vs lake 2,010,846.21 (149% inflated), alert fires** | no drift: **0 alerts** | reconciliation job (>0.1%) | test_reconciliation_drift |
+| out-of-order / partition skew | global-max watermark drops slow-partition data (unit-proven) | per-partition-min watermark: exact | per-partition-min watermark | test_watermark_unit (e2e skew deferred to Phase 3) |
+
+Diagnostic (late-event row): the landing job records `observed_max_lateness_ms`
+(≥ 5000) in the snapshot summary, which exceeds W=1000 — the actionable signal that
+the window is too small.
+
+### Mutation self-checks (do the tests have teeth?)
+
+- Watermark fix `min`→`max` (per-partition-min → global-max): `test_watermark_unit`
+  goes from green to **2 failed** (test_min_across_partitions_not_max,
+  test_advances_when_all_partitions_present), then reverts. The fix is load-bearing.
+- Crash scenario is self-mutating: the same crash point on the naive path yields
+  30,000 while correct yields 50,000 — the `correct == ground_truth` assertion has
+  teeth because the fix-absent path is measured in the same test.
+- Late / duplicate / drift each assert the failure state directly (seam−1, +10%
+  over-count, 149% drift), so removing the fix flips a real assertion.
+
+### Interpretation
+
+> TODO(Alan): For the crash row, name the production system (Uber/Netflix ingest
+> routing around transactional commit rather than dual-write) and say, in your own
+> words, why 40% loss under a *single* well-placed crash is the honest cost of
+> consumer-group offsets. For the drift row, tie the reconciliation job to
+> Netflix's data auditor / Airbnb's data-quality checks.
 
 ## Phase 3 — Load + bottleneck (placeholder)
 

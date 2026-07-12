@@ -1,6 +1,12 @@
 # Roadmap (not yet built — kept out of the README per "no aspirational README")
 
-## Phase 2 — Attack it (the repo's value core)
+## Phase 2 — Attack it — DONE (see docs/phases/phase-2-plan.md, docs/FINDINGS.md)
+
+Delivered: reusable chaos injectors, naive-vs-correct crash (40% vs 0% loss),
+late-event drop→conservative-T fix, producer-duplicate dedup, reconciliation +
+drift alert (149% GMV). Remaining below is Phase 3+.
+
+### Original Phase 2 scope (for reference)
 
 Chaos suite, one pytest per scenario, reusable injectors (also the future
 data-agent eval ground truth):

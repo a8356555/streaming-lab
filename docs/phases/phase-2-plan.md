@@ -115,15 +115,22 @@ conftest 的 per-test 隔離（unique topic/table/CH pipeline）沿用 Phase 1�
 ## 7. 任務清單（≤1hr 粒度）
 
 - [x] T2.1 本計畫
-- [ ] T2.2 chaos/injectors.py（late/duplicate/reorder + manifest）
-- [ ] T2.3 naive_mode/naive_landing_job.py + catalog.create_naive_orders_table
-- [ ] T2.4 場景 4 test（naive vs correct crash，killer）→ 綠 + 變異自查
-- [ ] T2.5 landing_job 加 observed_max_lateness 診斷 + 保守 W 路徑
-- [ ] T2.6 場景 1 test（late broken→fixed）→ 綠 + 變異自查
-- [ ] T2.7 reconcile/job.py + 場景 5 test（drift）→ 綠 + 變異自查
-- [ ] T2.8 場景 2/3（去重、skew）若決定性可達則實作，否則 plan 標 deferred
-- [ ] T2.9 FINDINGS 殺手表格（真數字）+ Phase 2 ADR 提案（decision TODO Alan）
-- [ ] T2.10 全 chaos suite 跑一輪、變異自查彙整、報告
+- [x] T2.2 chaos/injectors.py（late/duplicate/reorder + manifest）
+- [x] T2.3 naive_mode/naive_landing_job.py + catalog.create_naive_orders_table
+- [x] T2.4 場景 4 test（naive vs correct crash，killer）→ 綠（correct 50000 / naive 30000）
+- [x] T2.5 landing_job 加 observed_max_lateness 診斷 + 保守 W 路徑
+- [x] T2.6 場景 1 test（late broken→fixed）→ 綠（3 tests）
+- [x] T2.7 reconcile/job.py + 場景 5 test（drift）→ 綠（GMV 149% 告警）
+- [x] T2.8 場景 2（去重）→ 綠。**場景 3（skew）e2e 延後 Phase 3**：per-partition-min
+       的必要性已由 test_watermark_unit 單測證實（min→max 變異兩測變紅），動態 skew
+       的端到端注入器 inject_reorder 已備但 e2e 斷言延後（scope discipline）。
+- [x] T2.9 FINDINGS 殺手表格（真數字）+ ADR-005 dedup 提案（decision TODO Alan）
+- [x] T2.10 全 suite 14 passed；變異自查（watermark min→max）確認；報告
+
+**決定性難點記錄（給後續 phase）**：naive crash 的 sleep-then-kill 因 subprocess 啟動
+（重 import + catalog load）吃掉時窗而不決定性 → 改用 `--fault-crash-after N`（真 SIGKILL
+打在精確機制點）。這是標準 fault injection，非造假：崩潰後的**恢復邏輯**（consumer-group
+offset 續跑 → 漏）才是被測機制，crash 點注入只是讓它決定性。
 
 ## 8. 不做（推 Phase 3/4）
 

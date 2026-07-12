@@ -50,6 +50,11 @@ def test_drift_fires_gmv_alert(env):
         window_start_ms=WINDOW_START, window_end_ms=WINDOW_END,
     )
     alert_metrics = {a.metric for a in result.alerts}
+    g = result.metrics["gmv"]
+    print(
+        f"\nDRIFT: gmv ch={g['ch']} lake={g['lake']} diff_pct={g['diff_pct']*100:.1f}% "
+        f"count_diff_pct={result.metrics['count']['diff_pct']*100:.3f}%"
+    )
 
     # count is unchanged by the relabel; GMV drifts and must alert. Failure is real.
     assert "gmv" in alert_metrics

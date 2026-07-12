@@ -1,7 +1,7 @@
 # streaming-lab
 
-![correctness](https://img.shields.io/badge/correctness--suite-passing-brightgreen)
-![phase](https://img.shields.io/badge/phase-1%20walking%20skeleton-blue)
+![correctness](https://img.shields.io/badge/correctness%20%2B%20chaos-14%20passing-brightgreen)
+![phase](https://img.shields.io/badge/phase-2%20chaos%20%2B%20naive%20compare-blue)
 
 > **Exactly-once is not a switch — it is "progress and data in one transaction."**
 > This repo builds a Kafka → ClickHouse + Iceberg dual-path pipeline, commits Kafka
@@ -31,7 +31,21 @@ The offsets live in the snapshot summary, so recovery resumes from the last
 committed offset. A crash between the Parquet write and the commit leaves an
 invisible orphan file, never a double count — that is the whole point.
 
-Numbers and interpretation: [`docs/FINDINGS.md`](docs/FINDINGS.md).
+## What Phase 2 proves (then attacks it)
+
+The same events are run through the correct path and a naive one (consumer-group
+offset + non-atomic write), under identical faults. Each row asserts the failure
+*actually happens*, then that the fix holds:
+
+| attack | naive / broken | correct / fixed |
+|---|---|---|
+| real `kill -9` at the commit point | **40% permanent loss** (30,000 / 50,000) | **0% loss** (50,000 = ground truth) |
+| late event (5s behind, window too small) | seam drops it (ground truth − 1) | conservative T rollback keeps it (= ground truth) |
+| producer-retry duplicate (2,000) | raw count +10% | dedup by event_id = ground truth |
+| one-sided CH drift (cancel→create) | GMV inflates to **149%**, reconciliation alerts | no drift → no alert |
+
+Same crash, same events — the 40% vs 0% difference is only *where the offset
+lives*. Full table + mutation self-checks: [`docs/FINDINGS.md`](docs/FINDINGS.md).
 
 ## Quickstart
 
