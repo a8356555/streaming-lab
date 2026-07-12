@@ -7,7 +7,10 @@ snapshot" a real transaction (see ADR-001).
 """
 from __future__ import annotations
 
+import time
+
 from pyiceberg.catalog.sql import SqlCatalog
+from pyiceberg.exceptions import NoSuchTableError
 from pyiceberg.partitioning import PartitionField, PartitionSpec
 from pyiceberg.schema import Schema
 from pyiceberg.table import Table
@@ -71,6 +74,24 @@ def _create_table(identifier: str, cfg: Config, drop_existing: bool) -> Table:
         )
     except Exception:
         return catalog.load_table(identifier)
+
+
+def load_table_with_retry(identifier: str, cfg: Config = CONFIG, attempts: int = 6, delay: float = 0.4) -> Table:
+    """Load a table, tolerating the SqlCatalog-on-sqlite visibility race.
+
+    Under concurrent multi-process access (many subprocesses) plus SIGKILL, a
+    fresh sqlite connection can briefly not see a committed table row (stale WAL /
+    rollback-recovery window). Reopening a fresh catalog per attempt busts it. A
+    REST/JDBC catalog removes this entirely (ADR-001 reversal trigger).
+    """
+    last: Exception | None = None
+    for _ in range(attempts):
+        try:
+            return get_catalog(cfg).load_table(identifier)
+        except NoSuchTableError as e:
+            last = e
+            time.sleep(delay)
+    raise last if last else NoSuchTableError(identifier)
 
 
 def create_orders_table(cfg: Config = CONFIG, drop_existing: bool = False) -> Table:

@@ -23,15 +23,15 @@ from confluent_kafka import OFFSET_BEGINNING, Consumer, TopicPartition
 
 from streaming_lab.config import CONFIG, Config
 from streaming_lab.events.schema import OrderEvent
-from streaming_lab.lake.catalog import get_catalog
+from streaming_lab.lake.catalog import load_table_with_retry
 from streaming_lab.lake.landing_job import _arrow_batch
 
 
 class NaiveLandingJob:
     def __init__(self, cfg: Config = CONFIG):
         self.cfg = cfg
-        self.catalog = get_catalog(cfg)
-        self.tbl = self.catalog.load_table(cfg.naive_orders_identifier)
+        self.tbl = load_table_with_retry(cfg.naive_orders_identifier, cfg)
+        self.catalog = self.tbl.catalog
         self.arrow_schema = self.tbl.schema().as_arrow()
         self.consumer = Consumer(
             {

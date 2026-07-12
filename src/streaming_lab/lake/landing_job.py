@@ -30,7 +30,7 @@ from confluent_kafka import OFFSET_BEGINNING, Consumer, TopicPartition
 
 from streaming_lab.config import CONFIG, Config
 from streaming_lab.events.schema import OrderEvent
-from streaming_lab.lake.catalog import get_catalog
+from streaming_lab.lake.catalog import get_catalog, load_table_with_retry
 from streaming_lab.lake.watermark import compute_watermark
 
 # Snapshot summary keys (contract, see phase-1-plan §2.1)
@@ -79,8 +79,7 @@ class ResumeState:
 
 
 def read_resume_state(cfg: Config = CONFIG) -> ResumeState:
-    catalog = get_catalog(cfg)
-    tbl = catalog.load_table(cfg.orders_identifier)
+    tbl = load_table_with_retry(cfg.orders_identifier, cfg)
     props = _summary_props(tbl.current_snapshot())
     st = ResumeState()
     if K_OFFSETS in props:
@@ -118,8 +117,8 @@ def _arrow_batch(arrow_schema: pa.Schema, events: list[OrderEvent]) -> pa.Table:
 class LandingJob:
     def __init__(self, cfg: Config = CONFIG):
         self.cfg = cfg
-        self.catalog = get_catalog(cfg)
-        self.tbl = self.catalog.load_table(cfg.orders_identifier)
+        self.tbl = load_table_with_retry(cfg.orders_identifier, cfg)
+        self.catalog = self.tbl.catalog
         self.arrow_schema = self.tbl.schema().as_arrow()
         self.state = read_resume_state(cfg)
         self.consumer = Consumer(
