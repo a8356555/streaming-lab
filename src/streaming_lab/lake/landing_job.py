@@ -40,6 +40,7 @@ K_LATENESS = "streaming-lab.watermark.lateness_window_ms"
 K_PART_MAX = "streaming-lab.watermark.per_partition_max_ms"
 K_BATCH_N = "streaming-lab.batch.event_count"
 K_SEQ = "streaming-lab.commit.seq"
+K_OBS_LATENESS = "streaming-lab.watermark.observed_max_lateness_ms"
 
 
 def _maybe_crash(fault_crash_after: int, reads: int) -> None:
@@ -74,6 +75,7 @@ class ResumeState:
     per_partition_max_ms: dict[int, int] = field(default_factory=dict)
     watermark_t_ms: int = 0
     commit_seq: int = 0
+    observed_max_lateness_ms: int = 0
 
 
 def read_resume_state(cfg: Config = CONFIG) -> ResumeState:
@@ -87,6 +89,7 @@ def read_resume_state(cfg: Config = CONFIG) -> ResumeState:
         st.per_partition_max_ms = {int(k): int(v) for k, v in json.loads(props[K_PART_MAX]).items()}
     st.watermark_t_ms = int(props.get(K_WATERMARK, "0"))
     st.commit_seq = int(props.get(K_SEQ, "0"))
+    st.observed_max_lateness_ms = int(props.get(K_OBS_LATENESS, "0"))
     return st
 
 
@@ -158,6 +161,15 @@ class LandingJob:
         )
         seq = self.state.commit_seq + 1
 
+        # Diagnostic: how far behind the running max did any event arrive? If this
+        # exceeds the configured window W, the seam can drop late events -> the
+        # signal that W (and thus T's conservative rollback) is too small.
+        global_max = max(part_max.values())
+        obs_lateness = max(
+            self.state.observed_max_lateness_ms,
+            max((global_max - e.event_time_ms for e in events), default=0),
+        )
+
         snapshot_properties = {
             K_OFFSETS: json.dumps({str(k): v for k, v in next_offsets.items()}),
             K_WATERMARK: str(t_new),
@@ -165,6 +177,7 @@ class LandingJob:
             K_PART_MAX: json.dumps({str(k): v for k, v in part_max.items()}),
             K_BATCH_N: str(len(events)),
             K_SEQ: str(seq),
+            K_OBS_LATENESS: str(obs_lateness),
         }
 
         arrow_tbl = _arrow_batch(self.arrow_schema, events)
@@ -177,6 +190,7 @@ class LandingJob:
         self.state.per_partition_max_ms = part_max
         self.state.watermark_t_ms = t_new
         self.state.commit_seq = seq
+        self.state.observed_max_lateness_ms = obs_lateness
 
     def run(self, idle_exit_ms: int = 0, max_batches: int = 0, fault_crash_after: int = 0) -> int:
         """Consume and commit micro-batches. Returns number of batches committed.
