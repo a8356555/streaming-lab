@@ -44,10 +44,14 @@ def lake_side(catalog, t_ms: int, cfg: Config = CONFIG) -> tuple[int, Decimal]:
     arrow_tbl = tbl.scan(row_filter=LessThan("event_time", t_iso)).to_arrow()
     con = duckdb.connect()
     con.register("lake_arrow", arrow_tbl)
+    # Dedup by event_id: a producer retry lands the same event_id twice (both on
+    # this side of the seam, since they share event_time). Exactly-once requires
+    # counting each event_id once -- this is the real SUT dedup, not a test helper.
     row = con.execute(
         "SELECT count(*), "
         "sum(CASE WHEN event_type='order_created' THEN amount ELSE -amount END) "
-        "FROM lake_arrow"
+        "FROM (SELECT event_id, any_value(event_type) AS event_type, "
+        "             any_value(amount) AS amount FROM lake_arrow GROUP BY event_id)"
     ).fetchone()
     con.close()
     count = int(row[0])

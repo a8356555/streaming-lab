@@ -48,7 +48,7 @@ Phase 1 **不**攻擊它（那是 Phase 2）。Phase 1 只證明正確實作在 
 
 Generator 產生 `event_time_ms = start_ms + i * STEP_MS + jitter`，其中 `jitter ∈ [0, LATENESS_WINDOW_MS)`，
 以 `i` 遞增順序 produce。故**最大亂序 ≤ LATENESS_WINDOW_MS**。這是 watermark T 安全的前提
-（Phase 2 的「遲到事件」場景就是故意打破這個前提，證明縫需要 T 的保守回退）。
+（Phase 2 的「遲到事件」場景就是故意打破這個前提，證明縫需要更大的保守遲到窗口（T 單調））。
 
 Generator 同時把每一筆事件**逐行寫入 `GROUND_TRUTH_PATH`（JSONL）**——這是測試的獨立真值來源，
 測試直接讀這個檔算 count/GMV，**絕不透過被測系統（Kafka/CH/Iceberg）算真值**。
@@ -98,7 +98,7 @@ T_new = max( T_prev , max_event_time_committed_so_far − LATENESS_WINDOW_MS )
 - `max_event_time_committed_so_far`：落地 job 至今寫進湖的所有事件的最大 event_time。
 - 減去 W 得到安全水位：在「最大亂序 ≤ W」前提下，任何 event_time < T 的事件都已被消費並 commit（標準 watermark 語意）。
 - **單調不減**：跨 commit、跨 restart 都不回退（restart 時從上一 snapshot 讀回 T_prev）。
-- Phase 1 前提成立（generator 有界亂序）→ 安全性測試綠燈。Phase 2 打破前提 → 展示縫的失效與 T 回退策略（ADR-002）。
+- Phase 1 前提成立（generator 有界亂序）→ 安全性測試綠燈。Phase 2 打破前提 → 展示縫的失效與保守遲到窗口策略（ADR-002；T 單調不回退）。
 
 ## 3. 即時層（ClickHouse Kafka engine + MV）
 

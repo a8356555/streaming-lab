@@ -40,7 +40,7 @@ offset + non-atomic write), under identical faults. Each row asserts the failure
 | attack | naive / broken | correct / fixed |
 |---|---|---|
 | real `kill -9` at the commit point | **40% permanent loss** (30,000 / 50,000) | **0% loss** (50,000 = ground truth) |
-| late event (5s behind, window too small) | seam drops it (ground truth − 1) | conservative T rollback keeps it (= ground truth) |
+| late event (5s behind, window too small) | seam drops it (ground truth − 1) | conservative static window keeps it, T stays monotonic (= ground truth) |
 | producer-retry duplicate (2,000) | raw count +10% | dedup by event_id = ground truth |
 | one-sided CH drift (cancel→create) | GMV inflates to **149%**, reconciliation alerts | no drift → no alert |
 

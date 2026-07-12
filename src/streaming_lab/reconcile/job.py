@@ -5,6 +5,9 @@ The highest-ROI safety net (SPEC db-warehouse §4 solution D): on a settled wind
 diverge past a threshold. Paired with drift injection it makes a one-sided bugfix
 visible the day it lands -- the same pattern as Netflix's data auditor / Airbnb's
 data-quality checks.
+
+Core metrics (phase-2-plan §5): count, gmv, distinct order_id -- all deduped by
+event_id so producer retries do not create false divergence.
 """
 from __future__ import annotations
 
@@ -41,7 +44,7 @@ def _iso(ms: int) -> str:
     return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).isoformat()
 
 
-def _lake_metrics(catalog, cfg: Config, start_ms: int, end_ms: int) -> tuple[int, Decimal]:
+def _lake_metrics(catalog, cfg: Config, start_ms: int, end_ms: int) -> tuple[int, Decimal, int]:
     tbl = catalog.load_table(cfg.orders_identifier)
     row_filter = And(
         GreaterThanOrEqual("event_time", _iso(start_ms)),
@@ -52,27 +55,61 @@ def _lake_metrics(catalog, cfg: Config, start_ms: int, end_ms: int) -> tuple[int
     con.register("lake_arrow", arrow)
     row = con.execute(
         "SELECT count(*), "
-        "sum(CASE WHEN event_type='order_created' THEN amount ELSE -amount END) "
-        "FROM lake_arrow"
+        "sum(CASE WHEN event_type='order_created' THEN amount ELSE -amount END), "
+        "count(DISTINCT order_id) "
+        "FROM (SELECT event_id, any_value(event_type) AS event_type, "
+        "             any_value(amount) AS amount, any_value(order_id) AS order_id "
+        "      FROM lake_arrow GROUP BY event_id)"
     ).fetchone()
     con.close()
-    return int(row[0]), (Decimal(str(row[1])) if row[1] is not None else Decimal(0))
+    return int(row[0]), (Decimal(str(row[1])) if row[1] is not None else Decimal(0)), int(row[2])
 
 
-def _ch_metrics(ch_client, cfg: Config, start_ms: int, end_ms: int) -> tuple[int, Decimal]:
+def _ch_metrics(ch_client, cfg: Config, start_ms: int, end_ms: int) -> tuple[int, Decimal, int]:
     lo = f"toDateTime64({start_ms}/1000.0, 3, 'UTC')"
     hi = f"toDateTime64({end_ms}/1000.0, 3, 'UTC')"
     row = ch_client.query(
-        f"SELECT count(), sum(if(event_type='order_created', amount, -amount)) "
-        f"FROM {cfg.ch_orders_table} WHERE event_time >= {lo} AND event_time < {hi}"
+        "SELECT count(), sum(if(event_type='order_created', amount, -amount)), uniqExact(order_id) "
+        f"FROM (SELECT event_id, any(event_type) AS event_type, any(amount) AS amount, "
+        f"             any(order_id) AS order_id "
+        f"      FROM {cfg.ch_orders_table} WHERE event_time >= {lo} AND event_time < {hi} "
+        f"      GROUP BY event_id)"
     ).result_rows[0]
-    return int(row[0]), (Decimal(str(row[1])) if row[1] is not None else Decimal(0))
+    return int(row[0]), (Decimal(str(row[1])) if row[1] is not None else Decimal(0)), int(row[2])
 
 
 def _diff_pct(ch: Decimal, lake: Decimal) -> float:
     if lake == 0:
         return 0.0 if ch == 0 else 1.0
     return float(abs(ch - lake) / abs(lake))
+
+
+def build_metrics(ch: tuple, lake: tuple) -> dict:
+    """Assemble the metrics dict from (count, gmv, distinct_order_id) tuples. Pure."""
+    names = ("count", "gmv", "distinct_order_id")
+    metrics = {}
+    for i, name in enumerate(names):
+        metrics[name] = {
+            "ch": ch[i],
+            "lake": lake[i],
+            "diff_pct": _diff_pct(Decimal(ch[i]), Decimal(lake[i])),
+        }
+    return metrics
+
+
+def build_alerts(metrics: dict, threshold: float = DEFAULT_THRESHOLD) -> tuple[ReconAlert, ...]:
+    """Pure alert rule: one alert per metric whose diff_pct exceeds threshold."""
+    return tuple(
+        ReconAlert(
+            metric=name,
+            ch_value=Decimal(m["ch"]),
+            lake_value=Decimal(m["lake"]),
+            diff_pct=m["diff_pct"],
+            threshold=threshold,
+        )
+        for name, m in metrics.items()
+        if m["diff_pct"] > threshold
+    )
 
 
 def reconcile(
@@ -84,22 +121,8 @@ def reconcile(
     window_end_ms: int,
     threshold: float = DEFAULT_THRESHOLD,
 ) -> ReconResult:
-    lake_count, lake_gmv = _lake_metrics(catalog, cfg, window_start_ms, window_end_ms)
-    ch_count, ch_gmv = _ch_metrics(ch_client, cfg, window_start_ms, window_end_ms)
-
-    metrics = {
-        "count": {"ch": ch_count, "lake": lake_count, "diff_pct": _diff_pct(Decimal(ch_count), Decimal(lake_count))},
-        "gmv": {"ch": ch_gmv, "lake": lake_gmv, "diff_pct": _diff_pct(ch_gmv, lake_gmv)},
-    }
-    alerts = tuple(
-        ReconAlert(
-            metric=name,
-            ch_value=Decimal(m["ch"]),
-            lake_value=Decimal(m["lake"]),
-            diff_pct=m["diff_pct"],
-            threshold=threshold,
-        )
-        for name, m in metrics.items()
-        if m["diff_pct"] > threshold
-    )
+    lake = _lake_metrics(catalog, cfg, window_start_ms, window_end_ms)
+    ch = _ch_metrics(ch_client, cfg, window_start_ms, window_end_ms)
+    metrics = build_metrics(ch, lake)
+    alerts = build_alerts(metrics, threshold)
     return ReconResult(window_start_ms, window_end_ms, metrics, alerts)

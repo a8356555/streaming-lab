@@ -162,7 +162,7 @@ class LandingJob:
 
         # Diagnostic: how far behind the running max did any event arrive? If this
         # exceeds the configured window W, the seam can drop late events -> the
-        # signal that W (and thus T's conservative rollback) is too small.
+        # signal that W (the conservative static lateness window) is too small.
         global_max = max(part_max.values())
         obs_lateness = max(
             self.state.observed_max_lateness_ms,

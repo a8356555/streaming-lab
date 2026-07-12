@@ -14,10 +14,13 @@ The correct GMV/count must dedup by `event_id`.
 
 ## Options
 
-**A. Query-time dedup (`count(distinct event_id)`, chosen default for Phase 1/2).**
-The lake keeps duplicate rows; every metric dedups by event_id at read.
+**A. Query-time dedup (chosen default, IMPLEMENTED).**
+The lake keeps duplicate rows; the seam dedups by event_id at read. This is real in
+the SUT: `seam.py` (lake side, duckdb GROUP BY event_id) and `clickhouse.py`
+(CH side, GROUP BY event_id), and the reconciliation job dedups the same way.
 - For: zero write-path cost; no state in the landing job; the correct number is
-  always recoverable. Matches what the test asserts today.
+  always recoverable. Asserted through the real `seam_query` path
+  (test_chaos_duplicate), and a mutation that strips the dedup turns it red.
 - Against: storage bloat (duplicate rows persist); every reader must remember to
   dedup (a discipline cost, same shape as the semantic-layer discipline problem).
 

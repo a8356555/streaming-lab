@@ -3,7 +3,7 @@
 > Status: in progress
 > 對應 SPEC.md「Phase 2 — 攻擊它」與 [db-warehouse §3–4](../../SPEC.md)
 > 前置：Phase 1 walking skeleton（offset-in-snapshot、per-partition-min watermark、seam union）已綠。
-> late-event 政策方向已由 Alan 拍板：**先讓失效可見 → 實作 T 回退當修復 → late side-path 進 backlog**。
+> late-event 政策方向已由 Alan 拍板：**先讓失效可見 → 實作保守遲到窗口當修復（T 單調不回退）→ late side-path 進 backlog**。
 
 ## 0. 本 phase 的鐵律（來自 Phase 1 verify 的血淚教訓）
 
@@ -49,7 +49,7 @@ def inject_reorder(events, *, partitions, skew_batches, cfg) -> tuple[list[Order
 |---|---|---|---|---|---|
 | 1 | 遲到事件 | inject_late(lateness>W) | 縫在 transient 視窗漏掉遲到事件：`seam_count == gt−k`（W 太小，T 越過它，路由到落後的湖） | 保守 W（≥ 遲到量）：遲到事件留在 CH 側 → `seam == gt` | 控制 landing 未處理遲到事件時查詢 |
 | 2 | 重複事件 | inject_duplicates | 無去重：`lake_count > gt`（GMV 灌水） | 去重（event_id）：`== gt` | producer retry 產生同 event_id 二份 |
-| 3 | 亂序/skew | inject_reorder | （驗證 per-partition min 的必要性）global-max watermark 下 T 越過落後 partition → 漏；本場景端到端覆蓋 ADR-002 動態 gap | per-partition min：`== gt` | partition 間消費不均 |
+| 3 | 亂序/skew | inject_reorder | global-max watermark 下 T 越過落後 partition → 漏（**unit test 證實**，非 e2e）| per-partition min：亂序到達下 e2e `== gt`（test_chaos_reorder）| partition 間消費不均 |
 | 4 | Commit 多時點 kill | Phase 1 crash 擴成多點 | **naive**（consumer-group offset）：`naive_lake < gt`（永久漏） | **correct**（offset-in-snapshot）：`== gt` | kill 落在 offset-commit 與 data-write 之間 |
 | 5 | 漂移注入 | 只改 CH 端 MV 邏輯 | 對帳 job：`|CH−Lake|/Lake > 0.1%` → 告警觸發 | 未注入：無告警 | CH MV 用錯誤聚合（模擬 bugfix 只修一邊） |
 
@@ -69,11 +69,11 @@ correct path = Phase 1 的 LandingJob（offset-in-snapshot，kill → 孤兒 →
 切換機制：測試各自實例化 `NaiveLandingJob(cfg)` vs `LandingJob(cfg)`，同一注入序列、同一 kill 時序，對照結果。
 （flag 切換在 FINDINGS/report 層面呈現為「naive vs correct」兩欄。）
 
-## 4. T 回退（場景 1 的修復）
+## 4. 保守遲到窗口（場景 1 的修復；T 單調不回退）
 
 診斷 + 修復兩件事：
 - **診斷（新增）**：landing job 記錄觀測到的最大遲到量 `observed_max_lateness_ms`（= running_max_event_time − event.event_time，floor 0）寫進 snapshot summary。這讓系統能**告訴你 W 設太小**。
-- **修復（保守 W / T 回退）**：把 T 的遲到窗口設到 ≥ 實際遲到量，T 就停在遲到事件的 event_time 之下 → 遲到事件落在 CH（新鮮且完整）側，而非被過早路由到落後的湖。這就是 §3.1 的「T 保守回退 = max_event_time − 遲到窗口」，用對的窗口大小。
+- **修復（保守静態 W）**：把 T 的遲到窗口設到 ≥ 實際遲到量，T 就停在遲到事件的 event_time 之下 → 遲到事件落在 CH（新鮮且完整）側，而非被過早路由到落後的湖。這是「把静態 W 設大到 ≥ 實際遲到量」；T 仍單調不減（G 回退已發布的 T 不在選項），只是一開始就不讓 T 越過遲到區。
 - late side-path（H）進 backlog（Alan 定）。monotonic T 不回頭（G 排除）——診斷讓你把 W 設對，而不是事後倒轉已發布的 T。
 
 snapshot summary 新增 key：`streaming-lab.watermark.observed_max_lateness_ms`。
@@ -99,7 +99,7 @@ src/streaming_lab/chaos/__init__.py
 src/streaming_lab/chaos/injectors.py        # 可重用注入器（data-agent import）
 src/streaming_lab/naive_mode/naive_landing_job.py   # consumer-group offset dual-write
 src/streaming_lab/lake/catalog.py           # + create_naive_orders_table()（複用 schema）
-src/streaming_lab/lake/landing_job.py        # + observed_max_lateness 診斷 + adaptive/conservative W
+src/streaming_lab/lake/landing_job.py        # + observed_max_lateness 診斷（保守静態 W，非 retroactive 回退）
 src/streaming_lab/reconcile/__init__.py
 src/streaming_lab/reconcile/job.py           # 對帳 job + ReconResult/ReconAlert
 tests/test_chaos_crash_naive_vs_correct.py   # 場景 4（killer）

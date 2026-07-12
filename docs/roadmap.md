@@ -10,7 +10,7 @@ drift alert (149% GMV). Remaining below is Phase 3+.
 
 Chaos suite, one pytest per scenario, reusable injectors (also the future
 data-agent eval ground truth):
-- Late events (old event_time, arrives late) → exercise T rollback / seam loss.
+- Late events (old event_time, arrives late) → exercise conservative-window fix / seam loss.
 - Duplicate events (producer retry) → dedup behaviour.
 - Out-of-order (cross-partition skew).
 - Commit-time kill, multi-point injection (extends Phase 1's crash test).

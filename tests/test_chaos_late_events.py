@@ -1,14 +1,15 @@
-"""Chaos scenario 1: late events -- show the seam drop, then fix with T rollback.
+"""Chaos scenario 1: late events -- show the seam drop, then fix with a bigger window.
 
-Alan's ratified order (ADR-002): make the failure visible first, then fix it by
-rolling T back (a conservative lateness window), leaving a late side-path to backlog.
+Alan's ratified order (ADR-002): make the failure visible first, then fix it with a
+conservative static lateness window (T stays MONOTONIC -- it never rolls back; a
+larger W simply keeps T below late events), leaving a late side-path to backlog.
 
 The seam routes event_time < T to the lake and event_time >= T to ClickHouse. A
 late event carries an OLD event_time but arrives after the lake has already
 committed a T past it:
   * window too small  -> late.event_time < T -> routed to the lagging lake (which
     does not have it yet) -> DROPPED from the seam.
-  * conservative window -> T held below the late event -> it stays on the complete
+  * conservative window -> T stays below the late event -> it stays on the complete
     ClickHouse side -> counted.
 
 All three tests query at the controlled moment (late event in CH, not yet landed),
@@ -90,7 +91,7 @@ def test_late_event_covered_by_conservative_window(env):
 
 def test_diagnostic_surfaces_lateness_exceeding_window(env):
     # With a too-small window, landing the late event records observed lateness,
-    # which exceeds W -> the signal that the window (and T's rollback) is too small.
+    # which exceeds W -> the signal that the conservative static window is too small.
     cfg, late = _setup_with_late_event(env, window_ms=1000)
     LandingJob(cfg).run(idle_exit_ms=4000)  # now land the late event too
     st = read_resume_state(cfg)

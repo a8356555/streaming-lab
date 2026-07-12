@@ -64,9 +64,14 @@ Writing the boundaries down is the point of a correctness lab, not an admission.
   (no dup + completeness). A full per-event seam reconciliation is a Phase 2 item.
 - **L2 — ClickHouse is at-least-once on the >=T side.** CH's Kafka engine gives
   at-least-once delivery; a duplicate and a drop in the `>= T` region could in
-  theory mutually cancel in the aggregate. Phase 1 does not dedup the CH side
-  (append-only + algebraic GMV makes exact-once less critical for the metric), and
-  the reconciliation job + CH-side dedup strategy are explicit Phase 2/roadmap work.
+  theory mutually cancel in the aggregate. the seam now dedups both sides by event_id (Phase 2), so producer duplicates
+  do not corrupt the reported count/GMV; storage-level dedup (compaction) remains
+  roadmap (ADR-005).
+- **L3 — SqlCatalog on sqlite is single-writer and concurrency-fragile.** Under
+  many concurrent subprocesses + SIGKILL a fresh connection can transiently not
+  see a committed table (stale WAL / rollback-recovery window); mitigated with
+  `load_table_with_retry` (reopen a fresh catalog). A REST/JDBC catalog removes it
+  (ADR-001 reversal trigger). A lab artifact, not a pipeline-correctness issue.
 
 ## Phase 2 — Chaos + naive comparison
 
@@ -79,10 +84,10 @@ Single-run snapshot numbers; the assertions are invariant.
 | scenario | broken / naive | correct / fixed | mechanism | test |
 |---|---|---|---|---|
 | crash at commit point (real SIGKILL, same point both paths) | naive lake = **30,000 / 50,000 → 40% permanent loss** | correct lake = **50,000 = ground truth (0% loss)** | offset-in-snapshot vs consumer-group offset | test_chaos_crash_naive_vs_correct |
-| late event (event_time 5000ms behind max) | window W=1000: seam = **ground truth − 1 (late event dropped)** | conservative W=8000: seam = **ground truth (0 dropped)** | T conservative rollback (ADR-002) | test_chaos_late_events |
-| duplicate (producer retry, 2,000 dups) | raw row count = **22,000 (+10% over-count)** | distinct event_id = **20,000 = ground truth** | dedup by event_id (ADR-005) | test_chaos_duplicate |
+| late event (event_time 5000ms behind max) | window W=1000: seam = **ground truth − 1 (late event dropped)** | conservative W=8000: seam = **ground truth (0 dropped)** | conservative static window (monotonic T; ADR-002) | test_chaos_late_events |
+| duplicate (producer retry, 2,000 dups) | storage rows = **22,000 (+10% over-count)** | **seam_query** dedups by event_id → **20,000 = ground truth** (count and GMV) | event_id dedup inside seam.py + clickhouse.py (ADR-005) | test_chaos_duplicate |
 | drift (CH MV relabels cancel→create) | drift: CH GMV = **5,007,271.25 vs lake 2,010,846.21 (149% inflated), alert fires** | no drift: **0 alerts** | reconciliation job (>0.1%) | test_reconciliation_drift |
-| out-of-order / partition skew | global-max watermark drops slow-partition data (unit-proven) | per-partition-min watermark: exact | per-partition-min watermark | test_watermark_unit (e2e skew deferred to Phase 3) |
+| out-of-order / partition skew | global-max watermark drops slow-partition data (**unit-proven**, test_watermark_unit) | per-partition-min watermark: reordered-arrival e2e **exact** | per-partition-min watermark | test_chaos_reorder (e2e) + test_watermark_unit; dynamic skew-induced T-safety window deferred to Phase 3 |
 
 Diagnostic (late-event row): the landing job records `observed_max_lateness_ms`
 (≥ 5000) in the snapshot summary, which exceeds W=1000 — the actionable signal that
@@ -96,8 +101,10 @@ the window is too small.
 - Crash scenario is self-mutating: the same crash point on the naive path yields
   30,000 while correct yields 50,000 — the `correct == ground_truth` assertion has
   teeth because the fix-absent path is measured in the same test.
-- Late / duplicate / drift each assert the failure state directly (seam−1, +10%
-  over-count, 149% drift), so removing the fix flips a real assertion.
+- Duplicate is asserted through the REAL seam_query path (not a test helper):
+  removing the event_id dedup lines in seam.py / clickhouse.py makes seam count
+  22,000 vs ground truth 20,000 -> the test flips red. Late / drift likewise assert
+  the failure state directly (seam−1, 149% drift).
 
 ### Interpretation
 

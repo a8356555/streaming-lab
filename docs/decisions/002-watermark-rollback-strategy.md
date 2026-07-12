@@ -1,4 +1,8 @@
-# ADR-002: Watermark T strategy — lateness window, idle partitions, rollback
+# ADR-002: Watermark T strategy — lateness window, idle partitions, monotonicity
+
+> Terminology: T is MONOTONIC and never decreases. The Phase 2 late-event "fix" is
+> a conservative *static* lateness window, not a runtime rollback of a published T
+> (option G below, which stays rejected).
 
 > Status: **ACCEPTED** — ratified by Alan 2026-07-11
 
@@ -63,7 +67,8 @@ and let an assumption-violation be a visible failure (ratified by Alan 2026-07-1
 ### Open questions (for Phase 2 kickoff)
 
 Late-event policy is deferred to Phase 2, with a recorded leaning (Alan): first
-make the failure **visible** (option F), then implement **T rollback as the fix**;
+make the failure **visible** (option F), then fix it with a **conservative static
+lateness window** (T stays monotonic; option G -- rolling a published T back -- stays rejected);
 a dedicated late side-path (option H) goes to backlog, considered only if a seam
 consumer drives a money-affecting action where dropped late events are
 unacceptable. This is the first thing to ratify when Phase 2 opens.

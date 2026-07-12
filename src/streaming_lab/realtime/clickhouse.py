@@ -100,10 +100,16 @@ def wait_for_count(
 
 
 def seam_side(client, t_ms: int, cfg: Config = CONFIG) -> tuple[int, Decimal]:
-    """Return (count, gmv) for the CH-authoritative side: event_time >= T."""
+    """Return (count, gmv) for the CH-authoritative side: event_time >= T.
+
+    Dedups by event_id (producer retries land the same event_id twice) so the
+    seam counts each event exactly once -- the real SUT dedup path.
+    """
     t_expr = f"toDateTime64({t_ms}/1000.0, 3, 'UTC')"
     row = client.query(
-        f"SELECT count(), {_GMV_EXPR} FROM {cfg.ch_orders_table} WHERE event_time >= {t_expr}"
+        f"SELECT count(), {_GMV_EXPR} FROM "
+        f"(SELECT event_id, any(event_type) AS event_type, any(amount) AS amount "
+        f" FROM {cfg.ch_orders_table} WHERE event_time >= {t_expr} GROUP BY event_id)"
     ).result_rows[0]
     count = int(row[0])
     gmv = Decimal(str(row[1])) if row[1] is not None else Decimal(0)
