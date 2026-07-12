@@ -23,16 +23,23 @@ def get_ch_client(cfg: Config = CONFIG):
     )
 
 
-def create_pipeline(client, cfg: Config = CONFIG) -> None:
+def create_pipeline(client, cfg: Config = CONFIG, drift: bool = False) -> None:
     """Create the Kafka-engine -> MV -> MergeTree pipeline for cfg's topic/table.
 
     Mirrors docker/clickhouse/init.sql but with configurable names so each test
     gets an isolated pipeline (own topic, own consumer group, own target table).
+
+    ``drift=True`` injects a one-sided bug into the CH transformation: cancellations
+    are relabelled as creations, so CH GMV inflates versus the lake -- the
+    "bugfix only one side" drift the reconciliation job is meant to catch.
     """
     target = cfg.ch_orders_table
     queue = f"{target}_queue"
     mv = f"{target}_mv"
     group = f"ch_{target}_consumer"
+    event_type_expr = (
+        "if(event_type='order_cancelled', 'order_created', event_type)" if drift else "event_type"
+    )
     client.command(f"DROP VIEW IF EXISTS {mv}")
     client.command(f"DROP TABLE IF EXISTS {queue}")
     client.command(f"DROP TABLE IF EXISTS {target}")
@@ -60,7 +67,7 @@ def create_pipeline(client, cfg: Config = CONFIG) -> None:
     client.command(
         f"""
         CREATE MATERIALIZED VIEW {mv} TO {target} AS
-        SELECT event_id, order_id, event_type, amount, user_id,
+        SELECT event_id, order_id, {event_type_expr} AS event_type, amount, user_id,
                toDateTime64(event_time_ms/1000.0, 3, 'UTC') AS event_time
         FROM {queue}
         """
