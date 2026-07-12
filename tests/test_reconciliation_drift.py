@@ -35,9 +35,11 @@ def test_no_drift_no_alert(env):
         env.catalog, env.ch_client, cfg,
         window_start_ms=WINDOW_START, window_end_ms=WINDOW_END,
     )
-    # both metrics agree within threshold -> no alerts
-    assert result.metrics["count"]["diff_pct"] <= 0.001
-    assert result.metrics["gmv"]["diff_pct"] <= 0.001
+    # all three core metrics present (count, gmv, distinct_order_id) and agree
+    assert set(result.metrics) == {"count", "gmv", "distinct_order_id"}
+    for m in result.metrics.values():
+        assert m["diff_pct"] <= 0.001
+    assert result.metrics["distinct_order_id"]["ch"] == result.metrics["distinct_order_id"]["lake"]
     assert result.alerts == ()
 
 

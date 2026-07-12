@@ -57,10 +57,28 @@ are kept as the Phase 2 antagonists to *measure* how they fail.
 - The consumer-group offset (option C) is a different system from the Iceberg
   commit and can never be atomic with the data.
 
+## Known limitation (this repo's SqlCatalog choice)
+
+Option A here is realised with pyiceberg's `SqlCatalog` on SQLite (fewest
+components for a local lab). SQLite is single-writer, and under many concurrent
+subprocesses plus SIGKILL a freshly opened connection can transiently fail to see
+a just-committed table (a stale-WAL / rollback-recovery visibility window). This
+surfaced as test-infrastructure flakiness ("table does not exist" only in the full
+suite), mitigated by `load_table_with_retry` (reopen a fresh catalog per attempt).
+
+Important scope: this is a property of the **catalog implementation**, not of the
+exactly-once decision. SUT correctness rests on the atomicity of the snapshot
+commit (offsets + data in one transaction), which SQLite provides per commit; the
+flakiness is only about cross-process *read visibility*, never about losing or
+duplicating committed data. A REST/JDBC catalog (Nessie, the Iceberg REST fixture,
+JDBC) removes the concurrency limitation entirely -- the reason the reversal
+trigger below points there.
+
 ## Reversal trigger
 
-Revisit only when multiple sinks must coordinate progress (then move to a REST/JDBC
-catalog, still offset-in-snapshot). Never adopt an independently-written external
-store; if a downstream needs offsets, derive them from the snapshot.
+Revisit only when multiple sinks must coordinate progress, or when the SqlCatalog
+single-writer / concurrency limitation above starts to bite -- then move to a
+REST/JDBC catalog (still offset-in-snapshot). Never adopt an independently-written
+external store; if a downstream needs offsets, derive them from the snapshot.
 
 > TODO(Alan): 發布前用自己的話改寫本段。
