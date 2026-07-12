@@ -52,7 +52,7 @@ def get_catalog(cfg: Config = CONFIG) -> SqlCatalog:
     )
 
 
-def create_orders_table(cfg: Config = CONFIG, drop_existing: bool = False) -> Table:
+def _create_table(identifier: str, cfg: Config, drop_existing: bool) -> Table:
     catalog = get_catalog(cfg)
     try:
         catalog.create_namespace(cfg.lake_namespace)
@@ -60,17 +60,26 @@ def create_orders_table(cfg: Config = CONFIG, drop_existing: bool = False) -> Ta
         pass  # already exists
     if drop_existing:
         try:
-            catalog.drop_table(cfg.orders_identifier)
+            catalog.drop_table(identifier)
         except Exception:
             pass
     try:
         return catalog.create_table(
-            cfg.orders_identifier,
+            identifier,
             schema=ORDERS_SCHEMA,
             partition_spec=ORDERS_PARTITION_SPEC,
         )
     except Exception:
-        return catalog.load_table(cfg.orders_identifier)
+        return catalog.load_table(identifier)
+
+
+def create_orders_table(cfg: Config = CONFIG, drop_existing: bool = False) -> Table:
+    return _create_table(cfg.orders_identifier, cfg, drop_existing)
+
+
+def create_naive_orders_table(cfg: Config = CONFIG, drop_existing: bool = False) -> Table:
+    """Naive mode's landing target (same schema); offsets are NOT in its snapshots."""
+    return _create_table(cfg.naive_orders_identifier, cfg, drop_existing)
 
 
 if __name__ == "__main__":

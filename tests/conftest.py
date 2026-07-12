@@ -17,7 +17,11 @@ from pyiceberg.expressions import LessThan
 
 from streaming_lab.config import CONFIG, Config
 from streaming_lab.events import admin
-from streaming_lab.lake.catalog import create_orders_table, get_catalog
+from streaming_lab.lake.catalog import (
+    create_naive_orders_table,
+    create_orders_table,
+    get_catalog,
+)
 from streaming_lab.realtime import clickhouse as ch
 
 
@@ -42,16 +46,18 @@ def env():
     )
     admin.create_topic(cfg)
     create_orders_table(cfg, drop_existing=True)
+    create_naive_orders_table(cfg, drop_existing=True)
     ch_client = ch.get_ch_client(cfg)
     ch.create_pipeline(ch_client, cfg)
 
     yield Env(cfg=cfg, catalog=get_catalog(cfg), ch_client=ch_client)
 
     ch.drop_pipeline(ch_client, cfg)
-    try:
-        get_catalog(cfg).drop_table(cfg.orders_identifier)
-    except Exception:
-        pass
+    for ident in (cfg.orders_identifier, cfg.naive_orders_identifier):
+        try:
+            get_catalog(cfg).drop_table(ident)
+        except Exception:
+            pass
     admin.delete_topic(cfg)
     try:
         os.remove(cfg.ground_truth_path)
@@ -69,9 +75,13 @@ def lake_event_ids_below_t(catalog, cfg: Config, t_ms: int) -> set[str]:
 
 
 def lake_dup_stats(catalog, cfg: Config) -> tuple[int, int]:
-    """Return (total_rows, distinct_event_ids) in the lake table."""
-    tbl = catalog.load_table(cfg.orders_identifier)
-    arrow = tbl.scan().to_arrow()
+    """Return (total_rows, distinct_event_ids) in the correct lake table."""
+    return table_dup_stats(catalog, cfg.orders_identifier)
+
+
+def table_dup_stats(catalog, identifier: str) -> tuple[int, int]:
+    """Return (total_rows, distinct_event_ids) for any Iceberg table identifier."""
+    arrow = catalog.load_table(identifier).scan().to_arrow()
     ids = arrow.column("event_id").to_pylist()
     return len(ids), len(set(ids))
 
@@ -83,10 +93,12 @@ def landing_subprocess_env(cfg: Config) -> dict:
         {
             "ORDERS_TOPIC": cfg.topic,
             "ORDERS_TABLE": cfg.orders_table,
+            "NAIVE_ORDERS_TABLE": cfg.naive_orders_table,
             "CH_ORDERS_TABLE": cfg.ch_orders_table,
             "GROUND_TRUTH_PATH": cfg.ground_truth_path,
             "BATCH_MAX_EVENTS": str(cfg.batch_max_events),
             "BATCH_MAX_SECONDS": str(cfg.batch_max_seconds),
+            "LATENESS_WINDOW_MS": str(cfg.lateness_window_ms),
         }
     )
     return e

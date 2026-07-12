@@ -20,6 +20,8 @@ can SIGKILL a real pid.
 from __future__ import annotations
 
 import json
+import os
+import signal
 import time
 from dataclasses import dataclass, field
 
@@ -38,6 +40,18 @@ K_LATENESS = "streaming-lab.watermark.lateness_window_ms"
 K_PART_MAX = "streaming-lab.watermark.per_partition_max_ms"
 K_BATCH_N = "streaming-lab.batch.event_count"
 K_SEQ = "streaming-lab.commit.seq"
+
+
+def _maybe_crash(fault_crash_after: int, reads: int) -> None:
+    """Real SIGKILL on self at a deterministic mechanism point (for chaos tests).
+
+    Wall-clock sleep-then-kill cannot reliably hit the narrow "offset committed,
+    data not yet written" window because subprocess startup dominates. Firing
+    SIGKILL exactly at ``reads == fault_crash_after`` makes the crash deterministic
+    while remaining a genuine kill -9.
+    """
+    if fault_crash_after and reads >= fault_crash_after:
+        os.kill(os.getpid(), signal.SIGKILL)
 
 
 def _summary_props(snapshot) -> dict[str, str]:
@@ -164,7 +178,7 @@ class LandingJob:
         self.state.watermark_t_ms = t_new
         self.state.commit_seq = seq
 
-    def run(self, idle_exit_ms: int = 0, max_batches: int = 0) -> int:
+    def run(self, idle_exit_ms: int = 0, max_batches: int = 0, fault_crash_after: int = 0) -> int:
         """Consume and commit micro-batches. Returns number of batches committed.
 
         ``idle_exit_ms`` > 0: exit cleanly after this long with no new messages
@@ -175,6 +189,7 @@ class LandingJob:
         last_flush = time.time()
         last_msg = time.time()
         committed = 0
+        reads = 0
         try:
             while True:
                 msg = self.consumer.poll(0.2)
@@ -199,6 +214,11 @@ class LandingJob:
                 last_msg = now
                 event = OrderEvent.from_json(msg.value().decode())
                 batch.append(Record(msg.partition(), msg.offset(), event))
+                reads += 1
+                # Deterministic fault injection: real SIGKILL at a precise mechanism
+                # point (records read, before any commit). The correct path has NOT
+                # advanced any offset here, so recovery loses nothing.
+                _maybe_crash(fault_crash_after, reads)
                 if len(batch) >= self.cfg.batch_max_events or (now - last_flush) >= self.cfg.batch_max_seconds:
                     self._commit_batch(batch)
                     committed += 1
@@ -217,7 +237,12 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--idle-exit-ms", type=int, default=0)
     ap.add_argument("--max-batches", type=int, default=0)
+    ap.add_argument("--fault-crash-after", type=int, default=0)
     args = ap.parse_args()
     job = LandingJob()
-    n = job.run(idle_exit_ms=args.idle_exit_ms, max_batches=args.max_batches)
+    n = job.run(
+        idle_exit_ms=args.idle_exit_ms,
+        max_batches=args.max_batches,
+        fault_crash_after=args.fault_crash_after,
+    )
     print(f"committed_batches={n} watermark_t_ms={job.state.watermark_t_ms} commit_seq={job.state.commit_seq}")

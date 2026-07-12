@@ -39,6 +39,7 @@ class Config:
     catalog_uri: str = _env("CATALOG_URI", "sqlite:////data/catalog.db")
     lake_namespace: str = _env("LAKE_NAMESPACE", "lake")
     orders_table: str = _env("ORDERS_TABLE", "orders")
+    naive_orders_table: str = _env("NAIVE_ORDERS_TABLE", "orders_naive")
 
     # --- Watermark ---
     # Max out-of-orderness the generator injects; T = max_event_time - this.
@@ -54,6 +55,10 @@ class Config:
     @property
     def orders_identifier(self) -> str:
         return f"{self.lake_namespace}.{self.orders_table}"
+
+    @property
+    def naive_orders_identifier(self) -> str:
+        return f"{self.lake_namespace}.{self.naive_orders_table}"
 
     @property
     def warehouse(self) -> str:
