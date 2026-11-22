@@ -3,7 +3,7 @@
 > Status: not started（素材已存在）
 > 預算：Phase 1 = 1–2 週末、Phase 2 = 1–2 週末、Phase 3 = 1 週末、Phase 4 = 2–3 週末
 > 素材來源：`system-design/data-intensive-app` + `data-intensive-app-flink`（拆出成獨立 repo）
-> 理論依據：[db-warehouse-design-discussion-2026-07.md](../docs/research/db-warehouse-design-discussion-2026-07.md) §3–4（local design notes, not in this repo）
+> 理論依據：[db-warehouse-design-discussion-2026-07.md](../../docs/research/db-warehouse-design-discussion-2026-07.md) §3–4（local design notes, not in this repo）
 
 ## 命題（README 第一屏）
 

@@ -1,6 +1,6 @@
 # Phase 1 — Walking Skeleton Plan（介面契約 + 任務清單）
 
-> Status: in progress
+> Status: done（見 `../FINDINGS.md` 與 `../roadmap.md`）
 > 對應 SPEC.md「Phase 1 — Walking Skeleton」與 [db-warehouse-design-discussion §3–4](../../SPEC.md)
 > 本文件是 Phase 1 的**唯一契約**：schema、檔案格式、snapshot summary key、query 契約、服務清單、任務清單。
 > 實作與測試都以本文件為準；偏離必須先改本文件。
