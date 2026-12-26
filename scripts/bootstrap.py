@@ -7,12 +7,26 @@ Tests do NOT use these; they provision isolated resources per test.
 """
 from __future__ import annotations
 
+import s3fs
+
 from streaming_lab.config import CONFIG
 from streaming_lab.events.admin import create_topic
 from streaming_lab.lake.catalog import create_orders_table
 
 
+def create_bucket() -> None:
+    fs = s3fs.S3FileSystem(
+        key=CONFIG.s3_access_key,
+        secret=CONFIG.s3_secret_key,
+        client_kwargs={"endpoint_url": CONFIG.s3_endpoint, "region_name": CONFIG.s3_region},
+    )
+    if not fs.exists(CONFIG.bucket):
+        fs.mkdir(CONFIG.bucket)
+    print(f"bucket {CONFIG.bucket} ready")
+
+
 def main() -> None:
+    create_bucket()
     create_topic(CONFIG)
     print(f"topic {CONFIG.topic} ready ({CONFIG.num_partitions} partitions)")
     tbl = create_orders_table(CONFIG)

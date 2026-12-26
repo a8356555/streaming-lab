@@ -39,6 +39,7 @@ def env():
         CONFIG,
         topic=f"orders_{suffix}",
         orders_table=f"orders_{suffix}",
+        naive_orders_table=f"orders_naive_{suffix}",
         ch_orders_table=f"orders_ch_{suffix}",
         ground_truth_path=f"/data/gt_{suffix}.jsonl",
         batch_max_events=3000,
