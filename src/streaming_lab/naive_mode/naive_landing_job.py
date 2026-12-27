@@ -1,13 +1,16 @@
 """Naive landing path -- the antagonist that offset-in-snapshot exists to beat.
 
 This is the dual-write mistake made concrete: the consumer's progress (Kafka
-offsets) lives in the CONSUMER GROUP and is committed per message as soon as it is
-read, in a DIFFERENT transaction from the data write (a periodic Parquet append to
-the naive Iceberg table). Nothing makes the two atomic.
+offsets) lives in the CONSUMER GROUP and is committed on a timer for everything read
+so far, written or not, in a DIFFERENT transaction from the data write (a periodic
+Parquet append to the naive Iceberg table). Nothing makes the two atomic.
 
 The failure timing: kill -9 lands after offsets for a batch were committed but
 before that batch was appended. On restart the consumer resumes from the committed
 group offset, past those records -> they are PERMANENTLY lost from the naive lake.
+The cause is the order (progress first, data second), not Kafka storing the offset:
+a crash after an append but before the next progress commit replays and DUPLICATES
+rows instead. The crash test exercises only the loss case.
 The correct LandingJob cannot lose them: its offsets only advance inside the same
 snapshot as the data.
 
@@ -43,8 +46,8 @@ class NaiveLandingJob:
         )
         # Explicit assign + resume from the CONSUMER-GROUP committed offset. Using
         # assign (not subscribe) avoids rebalance latency so the failure is
-        # deterministic; the naiveness is that progress lives in the group offset,
-        # committed separately from the data write -- not in subscribe vs assign.
+        # deterministic; the naiveness is that progress is committed separately from
+        # (and possibly before) the data write -- not in subscribe vs assign.
         tps = [TopicPartition(cfg.topic, p) for p in range(cfg.num_partitions)]
         committed = self.consumer.committed(tps, timeout=10)
         for tp in committed:

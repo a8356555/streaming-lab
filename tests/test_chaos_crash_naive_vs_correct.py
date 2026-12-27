@@ -5,7 +5,8 @@ are read), two landing paths:
   * correct = offset-in-snapshot (Phase 1 LandingJob)
   * naive   = consumer-group offset committed separately from the data write
 
-The ONLY difference is where progress lives. At the crash point the correct path
+The difference that matters is commit order: the naive path commits progress before
+the data, the correct path commits both at once. At the crash point the correct path
 has advanced no offset (offsets ride with the data), so it re-reads and loses
 nothing. The naive path has already committed the group offset for records it
 never wrote, so recovery skips them -> permanent loss.

@@ -8,8 +8,8 @@
 
 ## Phase 1 — Walking skeleton: does the mechanism hold?
 
-Phase 1 is not where the surprising numbers live (that is Phase 2 chaos + Phase 3
-load). Phase 1 establishes the baseline correctness the later phases attack.
+Phase 1 is not where the surprising numbers live (that is Phase 2 chaos). Phase 1
+establishes the baseline correctness that Phase 2 attacks. No load test has been done.
 
 ### Raw data (from the correctness suite)
 
@@ -83,7 +83,7 @@ Single-run snapshot numbers; the assertions are invariant.
 
 | scenario | broken / naive | correct / fixed | mechanism | test |
 |---|---|---|---|---|
-| crash at commit point (real SIGKILL, same point both paths) | naive lake = **30,000 / 50,000 → 40% permanent loss** | correct lake = **50,000 = ground truth (0% loss)** | offset-in-snapshot vs consumer-group offset | test_chaos_crash_naive_vs_correct |
+| crash at commit point (real SIGKILL, same point both paths) | naive lake = **30,000 / 50,000 → 40% permanent loss** | correct lake = **50,000 = ground truth (0% loss)** | offset and data in one commit vs offset committed before the data | test_chaos_crash_naive_vs_correct |
 | late event (event_time 5000ms behind max) | window W=1000: seam = **ground truth − 1 (late event dropped)** | conservative W=8000: seam = **ground truth (0 dropped)** | conservative static window (monotonic T; ADR-002) | test_chaos_late_events |
 | duplicate (producer retry, 2,000 dups) | storage rows = **22,000 (+10% over-count)** | **seam_query** dedups by event_id → **20,000 = ground truth** (count and GMV) | event_id dedup inside seam.py + clickhouse.py (ADR-005) | test_chaos_duplicate |
 | drift (CH MV relabels cancel→create) | drift: CH GMV = **5,007,271.25 vs lake 2,010,846.21 (149% inflated), alert fires** | no drift: **0 alerts** | reconciliation job (>0.1%) | test_reconciliation_drift |
@@ -108,16 +108,10 @@ the window is too small.
 
 ### Interpretation
 
-> TODO(Alan): For the crash row, name the production system (Uber/Netflix ingest
-> routing around transactional commit rather than dual-write) and say, in your own
-> words, why 40% loss under a *single* well-placed crash is the honest cost of
-> consumer-group offsets. For the drift row, tie the reconciliation job to
-> Netflix's data auditor / Airbnb's data-quality checks.
-
-## Phase 3 — Load + bottleneck (placeholder)
-
-> k6 concurrency vs p50/p99 for ingest and seam query; before/after one fix.
-> TODO(Alan): which result was unexpected, and which system's design it explains.
+> TODO(Alan): For the crash row, say in your own words why a *single* well-placed
+> crash loses 40% here, and how the order of the offset commit and the data write
+> changes the outcome. For the drift row, say in your own words why the
+> reconciliation job is needed.
 
 ## Retrospective (for "if you redid it, what would change?")
 

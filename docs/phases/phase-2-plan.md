@@ -60,7 +60,7 @@ def inject_reorder(events, *, partitions, skew_batches, cfg) -> tuple[list[Order
 ## 3. Naive mode 對照組（場景 4 的核心機制）
 
 `naive_mode/naive_landing_job.py`（新增，非 Phase 1 的 antagonist 原檔）：沿用 dual-write 精神——
-- offset 存 **consumer group**（`consumer.commit()` per message，讀到就標記已消費），與資料寫入**不同事務**。
+- offset 存 **consumer group**（`consumer.commit()` 每 0.5 秒一次，把讀到的都標記已消費，不管寫了沒），與資料寫入**不同事務**。
 - 資料 append 到獨立 Iceberg 表 `orders_naive`（無 offset-in-snapshot）。
 - **bug 的時序**：kill 落在「offset 已 commit」與「batch 尚未 append」之間 → 重啟從已 commit 的 offset 續跑 → 那批事件**永久漏**。
 

@@ -71,6 +71,8 @@ query svc: 讀最新 snapshot 拿 T → Iceberg(<T) ∪ CH(≥T) → 合併
 
 ## Phase 3 — 壓測與 FINDINGS（1 週末）
 
+> 狀態：壓測沒有做，FINDINGS.md 裡沒有壓測數字或圖表。以下是當初的計畫。
+
 - k6 壓測 gateway（ingest path）與 query svc（union 查詢）：併發 vs p50/p99 曲線、找出瓶頸、修一輪、前後對照圖
 - FINDINGS.md：chaos 對照表 + 壓測前後圖 + 「哪個結果出乎意料」
 - README 重寫：去行銷化（刪掉『10x better』），第一屏 = 命題 + hero artifact
@@ -79,8 +81,6 @@ query svc: 讀最新 snapshot 拿 T → Iceberg(<T) ∪ CH(≥T) → 合併
 
 **生產系統連結（範例）**：
 - offset-in-snapshot → 「Flink Iceberg sink / Kafka Connect Iceberg sink 內建的就是這個機制，我從零實作了它」
-- naive dual-write 的錯誤率 → 「這就是為什麼 Uber/Netflix 的 ingest 管線都繞道 transactional commit，而不是『寫兩邊』」
-- 對帳 job → 「Netflix 的 data auditor、Airbnb 的 data quality check 是同一 pattern 的生產版」
 
 **Writeup 題目（本 repo 的文章是全計畫最強的一篇）**：「我證明了自己 2023 年的架構是錯的」——自我審查敘事，投 HN / r/dataengineering。
 
@@ -145,12 +145,12 @@ query svc: 讀最新 snapshot 拿 T → Iceberg(<T) ∪ CH(≥T) → 合併
 ## 面試防守題
 
 - exactly-once 在什麼邊界失效？（sink 不冪等/不事務時；跨系統邊界）
-- 為什麼 offset 不能存 consumer group？crash 時序畫出來
+- offset 存 consumer group、和資料分兩次提交時，crash 會怎樣？先存 offset 會漏、先寫資料會重複；放在同一次提交則兩者都不會。時序畫出來
 - 遲到資料怎麼處理？T 為什麼要保守回退？
 - dual-write 為什麼是 bug？什麼情況下它「看起來」能用？
 - 你怎麼證明它是對的？（→ 指著 chaos suite 回答）
 
-Phase 4 追加：
+Phase 4 追加（Phase 4 沒有做，以下還沒有實測可引用）：
 - 你的系統第一堵牆撞在哪？怎麼診斷的？（→ load-to-failure FINDINGS）
 - exactly-once 和 at-least-once 你什麼時候選哪個？（→ 指著交叉點圖回答，並連到交易所 vs ad-tech 的域差異）
 - hot key 怎麼發現、怎麼解？緩解的正確性代價是什麼？

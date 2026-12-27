@@ -28,17 +28,19 @@ Recovery reads offsets from the latest snapshot and seeks.
 **B. External checkpoint store (offsets in a separate file/KV/DB).**
 Write Parquet, commit Iceberg, then write offsets to a side store.
 - For: separation of concerns; offsets queryable without opening table metadata.
-- Against: **two commits cannot be atomic** — a crash between them reintroduces
-  exactly the loss/dup window we are trying to close. Requires idempotent replay
-  or a 2PC-ish protocol to paper over. This is the trap the repo exists to expose.
+- Against: **two commits cannot be atomic** — in the order above, a crash between
+  them replays and duplicates the batch; offsets first would lose it instead.
+  Requires idempotent replay or a 2PC-ish protocol to paper over. This is the trap
+  the repo exists to expose.
 
 **C. Kafka consumer-group offsets (the naive default).**
 Let the broker track offsets via `enable.auto.commit` or manual `commit()`.
 - For: zero code; the "obvious" approach.
 - Against: the consumer-group commit is a *different system* from the Iceberg
   commit — never atomic with the data. Auto-commit can commit offsets for records
-  not yet durably written to the lake → silent loss on crash. This is precisely
-  the naive path Phase 2 attacks (see `naive_mode/`).
+  not yet durably written to the lake → silent loss on crash. The loss comes from
+  that order: committing manually after the data write duplicates instead. Phase 2
+  attacks the offset-first case with manual commits (see `naive_mode/`).
 
 ## Recommendation (proposal only)
 

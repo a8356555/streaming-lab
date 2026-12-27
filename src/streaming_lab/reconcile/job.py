@@ -3,8 +3,7 @@
 The highest-ROI safety net (SPEC db-warehouse §4 solution D): on a settled window
 (simulating D-2), compute the same core metrics on both layers and alert when they
 diverge past a threshold. Paired with drift injection it makes a one-sided bugfix
-visible the day it lands -- the same pattern as Netflix's data auditor / Airbnb's
-data-quality checks.
+visible the day it lands.
 
 Core metrics (phase-2-plan §5): count, gmv, distinct order_id -- all deduped by
 event_id so producer retries do not create false divergence.

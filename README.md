@@ -28,9 +28,9 @@ invisible orphan file, never a double count — that is the whole point.
 
 ## What Phase 2 proves (then attacks it)
 
-The same events are run through the correct path and a naive one (consumer-group
-offset + non-atomic write), under identical faults. Each row asserts the failure
-*actually happens*, then that the fix holds:
+The same events are run through the correct path and a naive one (offsets committed
+to the consumer group on a timer, separately from the data write), under identical
+faults. Each row asserts the failure *actually happens*, then that the fix holds:
 
 | attack | naive / broken | correct / fixed |
 |---|---|---|
@@ -39,8 +39,10 @@ offset + non-atomic write), under identical faults. Each row asserts the failure
 | producer-retry duplicate (2,000) | raw count +10% | dedup by event_id = ground truth |
 | one-sided CH drift (cancel→create) | GMV inflates to **149%**, reconciliation alerts | no drift → no alert |
 
-Same crash, same events — the 40% vs 0% difference is only *where the offset
-lives*. Full table + mutation self-checks: [`docs/FINDINGS.md`](docs/FINDINGS.md).
+Same crash, same events. The 40% loss comes from commit *order*, not from Kafka holding
+the offset: at the crash point the naive job had saved its progress but not yet written
+the data. Data first, then offset would duplicate rows instead of losing them; one commit
+for both does neither. Full table + mutation self-checks: [`docs/FINDINGS.md`](docs/FINDINGS.md).
 
 ## Quickstart
 
@@ -71,7 +73,7 @@ seam query: read latest snapshot -> T -> Iceberg(event_time < T) UNION ClickHous
 ## Non-goals
 
 No CDC upsert / mutable rows (append-only only — see [ADR-003](docs/decisions/003-why-append-only.md));
-no load test yet (Phase 3, [`docs/roadmap.md`](docs/roadmap.md)); no autoscaling, multi-region, schema registry, or
+no load test (planned in [`docs/roadmap.md`](docs/roadmap.md), not done); no autoscaling, multi-region, schema registry, or
 HTTP serving endpoint. One landing writer, one ClickHouse node, one MinIO node.
 
 ## Decisions
