@@ -1,7 +1,7 @@
 # Phase 2 — Attack It（chaos suite + naive 對照 + 對帳）Plan
 
 > Status: done（見 `../FINDINGS.md` 與 `../roadmap.md`）
-> 對應 SPEC.md「Phase 2 — 攻擊它」與 [db-warehouse §3–4](../../SPEC.md)
+> 對應 最初的規劃「Phase 2 — 攻擊它」（規劃文件不在 repo 裡）
 > 前置：Phase 1 walking skeleton（offset-in-snapshot、per-partition-min watermark、seam union）已綠。
 > late-event 政策方向已由 Alan 拍板：**先讓失效可見 → 實作保守遲到窗口當修復（T 單調不回退）→ late side-path 進 backlog**。
 

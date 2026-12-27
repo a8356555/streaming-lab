@@ -3,7 +3,7 @@
 The whole point of the seam: read the safe watermark T from the latest Iceberg
 snapshot ONCE, then split the two layers on that single T so every event is
 counted exactly once -- the lake is authoritative below T, ClickHouse at/above T
-(SPEC db-warehouse §3.1: "same query must use the same T; take it first, then
+(design notes §3.1: "same query must use the same T; take it first, then
 compose").
 """
 from __future__ import annotations

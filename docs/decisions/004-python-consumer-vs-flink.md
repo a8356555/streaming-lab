@@ -13,7 +13,7 @@ demonstrate* the atomic-commit mechanism, not to hide it.
 
 | Option | For | Against |
 |---|---|---|
-| **A. Pure-Python consumer + pyiceberg (chosen default)** | fewest components (SPEC "元件最少化"); the offset-in-snapshot mechanism is written explicitly and is *readable* — the whole teaching value; trivial to SIGKILL for the crash test | hand-rolled; no built-in backpressure/scaling; single writer |
+| **A. Pure-Python consumer + pyiceberg (chosen default)** | fewest components; the offset-in-snapshot mechanism is written explicitly and is *readable* — the whole teaching value; trivial to SIGKILL for the crash test | hand-rolled; no built-in backpressure/scaling; single writer |
 | B. Kafka Connect Iceberg sink | lightest managed option; production-grade | the atomic-commit mechanism is hidden inside the connector — the exact thing we want to show is a black box |
 | C. Spark Structured Streaming | mature Iceberg integration; scales | a JVM cluster to move two event types; heavy for a walking skeleton |
 | D. Flink | the "correct" answer for stateful streaming; its Iceberg sink *is* offset-in-snapshot |航母送外賣 (aircraft carrier to deliver takeout) for append-only ingest with no stateful windows; the Flink materials are kept as reference only (`_materials/flink-reference/`) |

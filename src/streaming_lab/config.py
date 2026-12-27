@@ -42,7 +42,7 @@ class Config:
     naive_orders_table: str = _env("NAIVE_ORDERS_TABLE", "orders_naive")
 
     # --- Watermark ---
-    # Max out-of-orderness the generator injects; T = max_event_time - this.
+    # Max out-of-orderness the generator injects; T = min over partitions of max event_time, minus this.
     lateness_window_ms: int = int(_env("LATENESS_WINDOW_MS", "1000"))
 
     # --- Ground truth (independent verification path) ---

@@ -1,7 +1,7 @@
 """Event domain: append-only e-commerce orders.
 
 Two immutable event types. A cancellation is a NEW row referencing the same
-``order_id`` and amount, never an UPDATE (see SPEC seam-as-append-only, §3.2 C).
+``order_id`` and amount, never an UPDATE (see ADR-003).
 GMV is the algebraic sum: created contributes +amount, cancelled -amount.
 
 Money is carried as a string on the wire and parsed to Decimal at both ends so

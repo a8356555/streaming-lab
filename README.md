@@ -78,7 +78,7 @@ HTTP serving endpoint. One landing writer, one ClickHouse node, one MinIO node.
 
 ## Decisions
 
-Spec-first: [`SPEC.md`](SPEC.md) → [`docs/phases/phase-1-plan.md`](docs/phases/phase-1-plan.md)
+Phase plan: [`docs/phases/phase-1-plan.md`](docs/phases/phase-1-plan.md)
 (interface contracts) → tests. ADRs (options → choice → rejected-why → reversal trigger)
 in [`docs/decisions/`](docs/decisions/).
 

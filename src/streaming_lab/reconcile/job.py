@@ -1,6 +1,6 @@
 """Reconciliation job: CH vs Iceberg on a closed window, alert on drift.
 
-The highest-ROI safety net (SPEC db-warehouse §4 solution D): on a settled window
+The highest-ROI safety net (design notes §4 solution D): on a settled window
 (simulating D-2), compute the same core metrics on both layers and alert when they
 diverge past a threshold. Paired with drift injection it makes a one-sided bugfix
 visible the day it lands.

@@ -1,4 +1,4 @@
-# Single-node local stack (SPEC hard constraint: no cloud, all local).
+# Single-node local stack (hard constraint: no cloud, all local).
 # Host ports use the 19xxx range to avoid colliding with a sibling s3-lsm stack.
 name: streaming-lab
 

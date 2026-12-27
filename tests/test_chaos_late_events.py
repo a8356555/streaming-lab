@@ -78,7 +78,7 @@ def test_late_event_dropped_when_window_too_small(env):
 
 
 def test_late_event_covered_by_conservative_window(env):
-    # window (8000) > lateness (5000): T is rolled back below the late event.
+    # window (8000) > lateness (5000): the larger window keeps T below the late event.
     cfg, late = _setup_with_late_event(env, window_ms=8000)
     result = seam_query(env.catalog, env.ch_client, cfg)
     gt = ground_truth.compute(cfg.ground_truth_path, result.watermark_t_ms)

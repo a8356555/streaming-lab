@@ -30,7 +30,6 @@ Reconciliation job: daily D-2 window, compare CH vs Iceberg core metrics, alert 
 - Hero artifact (README first screen): split-screen GIF — same events in, naive
   GMV drifts from ground truth after chaos while correct-mode reconciliation stays
   flat. asciinema→gif or matplotlib animation.
-- Writeup: "I proved my own 2023 architecture was wrong" → HN / r/dataengineering.
 
 ## Backlog (explicitly not this round)
 

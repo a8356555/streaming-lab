@@ -1,6 +1,6 @@
 -- ClickHouse real-time layer: Kafka engine (streaming consumer) + MV trigger.
 -- Auto-run on first container start via docker-entrypoint-initdb.d.
--- Mechanism (SPEC db-warehouse §2.3): the Kafka table is a resident consumer,
+-- Mechanism (design notes §2.3): the Kafka table is a resident consumer,
 -- not a poller; each accumulated block triggers the MV SELECT into MergeTree.
 
 CREATE DATABASE IF NOT EXISTS lake;

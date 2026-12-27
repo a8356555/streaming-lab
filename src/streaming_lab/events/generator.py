@@ -10,7 +10,7 @@ Two outputs from one deterministic (seeded) run:
 Bounded disorder guarantee: events are emitted in index order i with
 ``event_time_ms = start_ms + i*STEP_MS + jitter``, ``jitter in [0, W)``. So the
 max out-of-orderness in event_time is < W = lateness window -- the precondition
-that makes watermark T safe (SPEC db-warehouse §3.1). Cancellations always
+that makes watermark T safe (design notes §3.1). Cancellations always
 follow their creation in emission order.
 """
 from __future__ import annotations

@@ -1,7 +1,7 @@
 # Phase 1 — Walking Skeleton Plan（介面契約 + 任務清單）
 
 > Status: done（見 `../FINDINGS.md` 與 `../roadmap.md`）
-> 對應 SPEC.md「Phase 1 — Walking Skeleton」與 [db-warehouse-design-discussion §3–4](../../SPEC.md)
+> 對應 最初的規劃「Phase 1 — Walking Skeleton」（規劃文件不在 repo 裡）
 > 本文件是 Phase 1 的**唯一契約**：schema、檔案格式、snapshot summary key、query 契約、服務清單、任務清單。
 > 實作與測試都以本文件為準；偏離必須先改本文件。
 
@@ -219,7 +219,7 @@ make down    # compose down -v
 
 ## 9. 任務清單（≤1hr 粒度）
 
-- [x] T1.1 拆分 repo、隔離 naive_mode、複製 SPEC
+- [x] T1.1 拆分 repo、隔離 naive_mode、複製規劃文件
 - [x] T1.2 本計畫（介面契約）
 - [ ] T1.3 `config.py`（endpoints/ports/topic/bucket/catalog uri/W/路徑，env 驅動）
 - [ ] T1.4 `events/schema.py`（型別、常數、serialize/deserialize、Decimal 處理）
