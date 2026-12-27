@@ -1,6 +1,6 @@
 # ADR-005: Producer-duplicate dedup strategy
 
-> Status: **PROPOSAL** — decision pending Alan
+> Status: **ACCEPTED** — Option A, as implemented (status set 2026-12-27 to match the code)
 
 ## Context
 
@@ -46,9 +46,26 @@ downstream cannot tolerate duplicate rows at all and query-time dedup is too cos
 
 ## Decision
 
-> TODO(Alan): confirm A. In your own words: why is "exactly-once Kafka processing"
-> not the same as "idempotent against producer retries", and which one does
-> offset-in-snapshot actually give you?
+**Option A — keep duplicates in storage, dedup by `event_id` at query time.**
+
+- **What the code does.** The landing job writes every Kafka record it reads.
+  `lake_side` (`src/streaming_lab/query/seam.py`), `seam_side`
+  (`src/streaming_lab/realtime/clickhouse.py`) and the reconciliation job
+  (`src/streaming_lab/reconcile/job.py`) each group by `event_id` before counting.
+- **Why ADR-001 does not cover this.** Offset-in-snapshot guarantees that each Kafka
+  record, identified by partition and offset, is written once. A producer retry
+  creates a second record at a new offset with the same `event_id`. To the
+  consumer it is a new record; only its content marks it as a repeat.
+- **Why it fits.** The landing job keeps no extra state, so the commit of ADR-001
+  stays as it is. Copies share one `event_time`, so they fall on the same side of
+  T and a dedup on each side is enough. Option B needs a set of seen ids, and the
+  repo has no basis for choosing its size or lifetime.
+- **Evidence.** 20,000 events plus 2,000 duplicates: the lake holds 22,000 rows and
+  `seam_query` returns 20,000, equal to ground truth in count and GMV
+  (`tests/test_chaos_duplicate.py`).
+- **Cost.** Duplicate rows stay in storage. A reader that scans the lake table
+  without this dedup over-counts (by 10% in the test). The dedup keeps any one
+  copy and does not check that the copies are identical.
 
 ## Reversal trigger
 

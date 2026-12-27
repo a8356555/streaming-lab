@@ -124,7 +124,7 @@ conftest 的 per-test 隔離（unique topic/table/CH pipeline）沿用 Phase 1�
 - [x] T2.8 場景 2（去重）→ 綠。**場景 3（skew）e2e 延後 Phase 3**：per-partition-min
        的必要性已由 test_watermark_unit 單測證實（min→max 變異兩測變紅），動態 skew
        的端到端注入器 inject_reorder 已備但 e2e 斷言延後（scope discipline）。
-- [x] T2.9 FINDINGS 殺手表格（真數字）+ ADR-005 dedup 提案（decision TODO Alan）
+- [x] T2.9 FINDINGS 殺手表格（真數字）+ ADR-005 dedup（已依程式現況採用方案 A）
 - [x] T2.10 全 suite 14 passed；變異自查（watermark min→max）確認；報告
 
 **決定性難點記錄（給後續 phase）**：naive crash 的 sleep-then-kill 因 subprocess 啟動

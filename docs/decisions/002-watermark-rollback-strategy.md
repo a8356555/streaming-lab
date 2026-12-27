@@ -58,30 +58,43 @@ motivating **E** (idle timeout) and **H** (late side-path) as measured upgrades.
 **Phase 1 default A + D + F** — static window W, per-partition min, hold on idle,
 and let an assumption-violation be a visible failure (ratified by Alan 2026-07-11).
 
-- Per-partition min is the correct watermark, not `max - W`: the repo's own unit
-  test (`test_watermark_unit.py::test_min_across_partitions_not_max`) demonstrates
-  that a global max drops data when partitions drain unevenly.
-- Static W keeps the safety property provable for the walking skeleton; Phase 2
-  breaks the ≤ W assumption on purpose to measure the seam loss.
+- **What the code does.** `compute_watermark` takes the smallest per-partition
+  maximum event time, subtracts `lateness_window_ms` (1000 ms by default,
+  `src/streaming_lab/config.py`), and never returns less than the previous T
+  (`src/streaming_lab/lake/watermark.py`). If an expected partition has delivered
+  nothing yet, T stays where it was.
+- **Why per-partition min.** A single global maximum comes from the fastest
+  partition, while a slower one may still hold older rows. The unit test
+  `test_watermark_unit.py::test_min_across_partitions_not_max` shows that case.
+- **Why a fixed window.** With a fixed W the safety condition is one sentence:
+  within a partition, no event arrives more than W behind the newest one. The unit
+  tests check it with plain numbers. A window learned from past data would make T
+  depend on that data, and a wrong estimate drops rows without any error.
+- **Why hold on a quiet partition.** A partition that has delivered nothing gives no
+  bound on what it may still deliver. Holding T only makes the lake side older.
+  The query stays correct as long as ClickHouse still holds every row at or above T.
+- **Evidence.** With one event 5,000 ms late, W=1000 gives a seam result one short
+  of ground truth and W=8000 gives the exact result
+  (`tests/test_chaos_late_events.py`). The landing job records
+  `observed_max_lateness_ms` ≥ 5000 in the snapshot.
+- **Cost.** W is picked by hand and nothing adjusts it or warns when the observed
+  lateness exceeds it. A larger W leaves more of the query to ClickHouse. One quiet
+  partition stops T for all partitions. The late-event test queries while the late
+  event is in ClickHouse and not yet in the lake; the result after the lake lands
+  it is not asserted.
 
-### Open questions (for Phase 2 kickoff)
+### Late-event policy (settled in Phase 2)
 
-Late-event policy is deferred to Phase 2, with a recorded leaning (Alan): first
-make the failure **visible** (option F), then fix it with a **conservative static
-lateness window** (T stays monotonic; option G -- rolling a published T back -- stays rejected);
-a dedicated late side-path (option H) goes to backlog, considered only if a seam
-consumer drives a money-affecting action where dropped late events are
-unacceptable. This is the first thing to ratify when Phase 2 opens.
+Phase 2 followed this order: first make the failure visible (option F), then fix
+it with a larger static window. T stays monotonic; option G, rolling a published T
+back, stays rejected. A late side-path (option H) is backlog and is not built.
 
-**Test coverage gap (tracked):** the Phase 1 `test_watermark_safety` is a
-steady-state check (all events drained → no loss below T). The *dynamic* invariant
-— T never runs ahead of what is already landed under live partition skew and late
-arrivals — is currently covered only by unit tests (per-partition-min vs
-global-max). End-to-end coverage of the dynamic property is deferred to the Phase 2
-chaos suite (skew + late injection), where breaking the ≤ W assumption is the whole
-point. Not implemented now on purpose (scope discipline — it is Phase 2 work).
-
-> TODO(Alan): 發布前用自己的話改寫本段。
+**Test coverage gap (tracked):** `test_watermark_safety` is a steady-state check
+(all events drained → no loss below T). The dynamic property, that T never runs
+ahead of what is already landed under live partition skew, is covered by unit
+tests (per-partition-min vs global-max) and by a reordered-arrival end-to-end test
+(`tests/test_chaos_reorder.py`). An end-to-end test with skew induced at run time
+is not built (see `docs/FINDINGS.md`, out-of-order row).
 
 ## Reversal trigger
 

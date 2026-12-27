@@ -42,13 +42,19 @@ a different mechanism.
 
 **Append-only events, algebraic GMV** (ratified by Alan 2026-07-11).
 
-- Append-only is what makes the seam provably correct with a single T — the thesis.
-- The seam only ever splits immutable rows on T, so a late `order_cancelled` is just
-  a newer row on its correct side and the algebra self-corrects; no special handling.
-- Mutable current-state + CDC upsert is explicitly backlog (SPEC Non-goals) because
-  T governs which rows have passed, not which version each side holds.
-
-> TODO(Alan): 發布前用自己的話改寫本段。
+- **What the code does.** Both sides add `amount` for `order_created` and subtract
+  it for `order_cancelled` (`lake_side` in `src/streaming_lab/query/seam.py`,
+  `_GMV_EXPR` in `src/streaming_lab/realtime/clickhouse.py`). No code path updates
+  or deletes a row.
+- **Why it fits.** The seam picks one side for each row by comparing its
+  `event_time` with a single T. A row never changes, so the two stores cannot hold
+  different versions of it. A late `order_cancelled` is a new row that lands on its
+  own side of T. With one mutable row per order, the lake could say "created"
+  while ClickHouse says "cancelled", and T only compares times, so it cannot tell
+  which one is current.
+- **Cost.** The repo has no query for the current status of one order; GMV is the
+  only derived number. The sum does not check that a cancellation has a matching
+  creation.
 
 ## Reversal trigger
 

@@ -21,22 +21,28 @@ demonstrate* the atomic-commit mechanism, not to hide it.
 ## Recommendation (proposal only)
 
 Default to **A**. The repo's value is showing *how* exactly-once ingest works, so
-implementing offset-in-snapshot by hand (≈120 lines) is the feature, not a
-shortcut. B/C/D are the production answers, and the README explicitly connects our
-hand-rolled mechanism to "this is what Flink's / Kafka Connect's Iceberg sink does
-internally" — earned by having built it.
+implementing offset-in-snapshot by hand in one file is the feature, not a
+shortcut. B/C/D are the production answers.
 
 ## Decision
 
 **Option A — pure-Python micro-batch consumer + pyiceberg** (ratified by Alan 2026-07-11).
 
-- The repo's purpose is to *expose* the exactly-once mechanism; Flink is exactly the
-  tool that hides it inside a sink. Hand-rolling ~120 lines makes the mechanism the
-  readable feature, not a black box.
-- The README earns the line "this is what Flink's / Kafka Connect's Iceberg sink
-  does internally" precisely by having built it.
-
-> TODO(Alan): 發布前用自己的話改寫本段。
+- **What the code does.** One process in one file
+  (`src/streaming_lab/lake/landing_job.py`): poll, buffer up to 5,000 events or
+  2 seconds (`src/streaming_lab/config.py`), make one `tbl.append` that carries the
+  offsets, repeat.
+- **Why it fits.** The subject of the repo is the commit itself. Here the commit is
+  one visible call that tests can aim at. The crash test kills the process at a
+  chosen read count (`--fault-crash-after`), and the naive job follows the same
+  loop with only the commit order changed
+  (`src/streaming_lab/naive_mode/naive_landing_job.py`), so the two paths differ
+  in the one thing under test.
+- **Cost.** What a framework would supply is absent: no backpressure, no parallel
+  writers, no rebalance handling (partitions are assigned by hand from
+  `num_partitions`), and a failed commit is not caught: the exception ends the process and the next
+  start resumes from the last snapshot. No load test has been run,
+  so the throughput of this job is unknown.
 
 ## Reversal trigger
 

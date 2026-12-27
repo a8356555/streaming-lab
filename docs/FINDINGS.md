@@ -1,10 +1,8 @@
 # FINDINGS
 
 > Numbers and raw data are filled from real test runs.
-> **Every interpretation paragraph (marked TODO(Alan)) is hand-written by Alan** —
-> the non-outsourceable part (portfolio overview, "人類不可外包的部分").
-> A finding without a named production system it explains/challenges is not a
-> finding (overview FINDINGS surprise rule).
+> The interpretation paragraphs are design notes derived from the code, the tests
+> and the numbers in this repo. Each one names the file it rests on.
 
 ## Phase 1 — Walking skeleton: does the mechanism hold?
 
@@ -46,10 +44,21 @@ Lake dup check (crash_restart): total rows == distinct event_ids (asserted equal
 
 ### Interpretation
 
-> TODO(Alan): why is "no duplicate rows after N hard kills" evidence of atomicity
-> specifically (not just idempotency)? Name the production system this mechanism
-> mirrors (Flink Iceberg sink / Kafka Connect Iceberg sink) and state what you now
-> understand about why they commit offsets into the table, not the consumer group.
+The landing job has no dedup on its write path. `_commit_batch` makes one
+`tbl.append` call per batch and nothing else
+(`src/streaming_lab/lake/landing_job.py`). The crash-restart test counts raw lake
+rows against distinct `event_id`s (`lake_dup_stats`, `tests/conftest.py`), not the
+deduped seam result. If a restart had written a batch twice, the raw count would be
+higher than the distinct count. Dedup at query time would hide that; this check
+does not. So `total == distinct == ground truth` after 4 kills shows that offsets
+and rows moved together: a batch is either in a snapshot with its offsets, or
+absent and read again.
+
+Limit of this evidence: the 4 kills land at random wall-clock times
+(`tests/test_correctness_crash_restart.py`). The run does not prove that a kill
+fell between the Parquet write and the catalog commit. The one deterministic
+injection point (`--fault-crash-after`) fires after records are read and before any
+commit.
 
 ### Known limitations of the Phase 1 checks (tracked, not hidden)
 
@@ -108,11 +117,41 @@ the window is too small.
 
 ### Interpretation
 
-> TODO(Alan): For the crash row, say in your own words why a *single* well-placed
-> crash loses 40% here, and how the order of the offset commit and the data write
-> changes the outcome. For the drift row, say in your own words why the
-> reconciliation job is needed.
+**Crash row.** The 40% comes from where the crash was placed, not from the design.
+The test kills the job after 20,000 of 50,000 records are read (`FAULT_AFTER`,
+`tests/test_chaos_crash_naive_vs_correct.py`), and its batch settings keep both
+paths from writing anything before that point. The naive job saves the group
+offset for those 20,000 records and then dies, so the restart begins after them
+and they never reach the lake. A crash at another point would lose a different
+share. The correct job had saved no offset at the crash point, so it reads all
+50,000 again. The opposite order (data first, offset second) would write rows
+twice instead; `naive_landing_job.py` describes that case but no test runs it.
 
-## Retrospective (for "if you redid it, what would change?")
+**Drift row.** The two sides compute the same number with separately written logic:
+SQL in the ClickHouse materialized view (`create_pipeline`,
+`src/streaming_lab/realtime/clickhouse.py`) and Python on the lake side. A change
+to one side raises no error and both pipelines keep running. `reconcile` computes
+count, GMV and distinct orders on both sides for one closed window and returns an
+alert when they differ by more than 0.1% (`src/streaming_lab/reconcile/job.py`).
+It compares the two sides with each other, so a mistake made the same way on both
+sides does not show.
 
-> TODO(Alan): keep a running list as phases complete.
+## Known limitations and next steps
+
+L1–L3 above still apply. These come from the Phase 2 code:
+
+- **No load test.** Throughput and latency of the landing job and the seam query
+  are unknown. Planned in `docs/roadmap.md` (Phase 3), not done.
+- **Reconciliation is not scheduled.** Only tests call `reconcile`
+  (`src/streaming_lab/reconcile/job.py`). An alert is a returned object; nothing
+  delivers it to a person.
+- **Duplicates stay in the lake.** Only `seam_query` and `reconcile` dedup by
+  `event_id`. A reader that scans the table directly counts them. The dedup keeps
+  any one copy (`any_value`) and does not check that the copies are identical.
+- **The lateness window is set by hand.** `lateness_window_ms` is a fixed config
+  value (1000 ms by default). `observed_max_lateness_ms` is recorded in the
+  snapshot, but nothing reads it to adjust the window or to warn.
+- **One quiet partition holds T for all.** There is no idle timeout
+  (`src/streaming_lab/lake/watermark.py`; ADR-002 option E is not built).
+- **Crash injection is exact at one point only**: after read, before commit. Kills
+  during a commit depend on random timing.

@@ -52,12 +52,26 @@ are kept as the Phase 2 antagonists to *measure* how they fail.
 
 **Option A — offsets in the Iceberg snapshot summary** (ratified by Alan 2026-07-11).
 
-- Progress and data in one transaction *is* the thesis of the whole repo; anything
-  that splits them is the bug the lab exists to expose.
-- An external checkpoint store reintroduces a dual-write between the store and the
-  lake — the exact store↔lake divergence window we are trying to close, just moved.
-- The consumer-group offset (option C) is a different system from the Iceberg
-  commit and can never be atomic with the data.
+- **What the code does.** `LandingJob._commit_batch` passes the next offsets, the
+  watermark and a commit sequence number as `snapshot_properties` to one
+  `tbl.append` call (`src/streaming_lab/lake/landing_job.py`). On start,
+  `read_resume_state` reads them back from the latest snapshot and the consumer is
+  assigned those offsets. The consumer-group offset is never committed.
+- **Why it fits.** There is one commit, so there is no moment where progress is
+  saved and the data is not, or the reverse. A crash before the commit leaves an
+  unreferenced Parquet file and unchanged offsets, and the batch is read again.
+  Options B and C each need two commits; a crash between them loses or duplicates
+  a batch, depending on the order.
+- **Evidence.** After 4 hard kills the lake's raw row count equals its distinct
+  `event_id` count and the ground truth
+  (`tests/test_correctness_crash_restart.py`). The landing job has no write-side
+  dedup that could hide a replayed batch. With the same crash point, the
+  offset-first naive job ends 20,000 rows short of 50,000 and this job ends exact
+  (`tests/test_chaos_crash_naive_vs_correct.py`).
+- **Cost.** Progress can only be read by opening the table metadata. The consumer
+  group holds no committed offset for this job, so a tool that reads group lag
+  cannot see its progress. One writer per table. Parquet files left unreferenced
+  by a crash are not cleaned up.
 
 ## Known limitation (this repo's SqlCatalog choice)
 
@@ -82,5 +96,3 @@ Revisit only when multiple sinks must coordinate progress, or when the SqlCatalo
 single-writer / concurrency limitation above starts to bite -- then move to a
 REST/JDBC catalog (still offset-in-snapshot). Never adopt an independently-written
 external store; if a downstream needs offsets, derive them from the snapshot.
-
-> TODO(Alan): 發布前用自己的話改寫本段。
