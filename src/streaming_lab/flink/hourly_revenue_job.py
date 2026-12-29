@@ -37,6 +37,9 @@ from pyflink.datastream.window import TumblingEventTimeWindows
 from streaming_lab.events.schema import OrderEvent
 
 HOUR_MS = 3_600_000
+DAY_MS = 24 * HOUR_MS
+# The shop is in Taipei: UTC+8 all year, no daylight saving time.
+SHOP_UTC_OFFSET_MS = 8 * HOUR_MS
 # Long enough that no periodic checkpoint fires during a test: the only snapshot
 # is the savepoint a test takes by hand.
 CHECKPOINT_INTERVAL_MS = HOUR_MS
@@ -51,9 +54,9 @@ class JobParams:
     late_side_output: bool = False
     # S8: keep a closed hour open for this long; a late order makes it fire again.
     allowed_lateness_ms: int = 0
-    # S9: also report the previous hour's revenue. "instance" keeps it in a Python
-    # attribute, "state" in Flink keyed state, "off" leaves it out.
-    prev_hour: str = "off"
+    # S9: also report the shop's revenue since its midnight. "instance" keeps the total
+    # in a Python attribute, "state" in Flink keyed state, "off" leaves it out.
+    day_total: str = "off"
 
 
 class OrderEventTime(TimestampAssigner):
@@ -62,33 +65,42 @@ class OrderEventTime(TimestampAssigner):
 
 
 class HourlyRevenue(ProcessWindowFunction):
-    def __init__(self, prev_hour: str):
-        self.prev_hour = prev_hour
+    def __init__(self, day_total: str):
+        self.day_total = day_total
         # Same pattern as self.last_window_count in
         # _materials/flink-reference/jobs/realtime_metrics_job.py (lines 34, 48-51).
-        self.last_revenue = None
+        self.last_total = None
 
     def process(self, key, context, elements):
         revenue = sum((OrderEvent.from_json(e).gmv_delta() for e in elements), Decimal(0))
-        prev = None
-        if self.prev_hour == "instance":
-            prev = self.last_revenue
-            self.last_revenue = f"{revenue:.2f}"
-        elif self.prev_hour == "state":
+        day_total = None
+        if self.day_total == "instance":
+            self.last_total = _add_to_day(self.last_total, context.window().start, revenue)
+            day_total = self.last_total.split()[1]
+        elif self.day_total == "state":
             state = context.global_state().get_state(
-                ValueStateDescriptor("last_revenue", Types.STRING())
+                ValueStateDescriptor("last_total", Types.STRING())
             )
-            prev = state.value()
-            state.update(f"{revenue:.2f}")
+            last_total = _add_to_day(state.value(), context.window().start, revenue)
+            state.update(last_total)
+            day_total = last_total.split()[1]
         yield json.dumps(
             {
                 "kind": "hour",
                 "hour_start_ms": context.window().start,
                 "event_id": "",
                 "revenue": f"{revenue:.2f}",
-                "prev_revenue": prev,
+                "day_total": day_total,
             }
         )
+
+
+def _add_to_day(last: str | None, hour_start_ms: int, revenue: Decimal) -> str:
+    """Add an hour to the running total "<day number> <total>"; a new shop day starts at 0."""
+    day = (hour_start_ms + SHOP_UTC_OFFSET_MS) // DAY_MS
+    last_day, last_total = last.split() if last else (None, "0")
+    total = revenue + (Decimal(last_total) if last_day == str(day) else 0)
+    return f"{day} {total:.2f}"
 
 
 def _late_record(order_json: str) -> str:
@@ -99,7 +111,7 @@ def _late_record(order_json: str) -> str:
             "hour_start_ms": e.event_time_ms - e.event_time_ms % HOUR_MS,
             "event_id": e.event_id,
             "revenue": f"{e.gmv_delta():.2f}",
-            "prev_revenue": None,
+            "day_total": None,
         }
     )
 
@@ -141,7 +153,7 @@ def start(params: JobParams, restore_from: str | None = None) -> JobClient:
         windowed = windowed.allowed_lateness(params.allowed_lateness_ms)
     if params.late_side_output:
         windowed = windowed.side_output_late_data(late_tag)
-    hours = windowed.process(HourlyRevenue(params.prev_hour), output_type=Types.STRING()).uid(
+    hours = windowed.process(HourlyRevenue(params.day_total), output_type=Types.STRING()).uid(
         "hourly-revenue"
     )
 

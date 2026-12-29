@@ -40,7 +40,7 @@ class Row:
     hour: int
     event_id: str
     revenue: Decimal
-    prev_revenue: Decimal | None
+    day_total: Decimal | None
     out_offset: int
 
 
@@ -122,7 +122,7 @@ class Lab:
     def _create_sink(self) -> None:
         cols = (
             "kind String, hour_start_ms Int64, event_id String, "
-            "revenue Decimal(18,2), prev_revenue Nullable(Decimal(18,2))"
+            "revenue Decimal(18,2), day_total Nullable(Decimal(18,2))"
         )
         engine = {
             "append": "MergeTree ORDER BY (kind, hour_start_ms, event_id, out_offset)",
@@ -140,14 +140,14 @@ class Lab:
         self.ch.command(f"CREATE TABLE {self.table} ({cols}, out_offset UInt64) ENGINE = {engine}")
         self.ch.command(
             f"""CREATE MATERIALIZED VIEW {self.table}_mv TO {self.table} AS
-                SELECT kind, hour_start_ms, event_id, revenue, prev_revenue, _offset AS out_offset
+                SELECT kind, hour_start_ms, event_id, revenue, day_total, _offset AS out_offset
                 FROM {self.table}_queue"""
         )
 
     def rows(self, kind: str = "hour") -> list[Row]:
         final = "FINAL" if self.sink == "keyed" else ""
         res = self.ch.query(
-            f"SELECT kind, hour_start_ms, event_id, revenue, prev_revenue, out_offset "
+            f"SELECT kind, hour_start_ms, event_id, revenue, day_total, out_offset "
             f"FROM {self.table} {final} WHERE kind = '{kind}' ORDER BY out_offset"
         ).result_rows
         return [Row(r[0], (r[1] - BASE_MS) // HOUR_MS, r[2], r[3], r[4], r[5]) for r in res]
