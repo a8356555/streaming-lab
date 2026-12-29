@@ -37,7 +37,7 @@ faults. Each row asserts the failure *actually happens*, then that the fix holds
 | real `kill -9` at the commit point | **40% permanent loss** (30,000 / 50,000) | **0% loss** (50,000 = ground truth) |
 | late event (5s behind, window too small) | seam drops it (ground truth − 1) | conservative static window keeps it, T stays monotonic (= ground truth) |
 | producer-retry duplicate (2,000) | raw count +10% | dedup by event_id = ground truth |
-| one-sided CH drift (cancel→create) | GMV inflates to **149%**, reconciliation alerts | no drift → no alert |
+| one-sided CH drift (cancel→create) | GMV is **149% too high** (2.5× the correct figure), reconciliation alerts | no drift → no alert |
 
 Same crash, same events. The 40% loss comes from commit *order*, not from Kafka holding
 the offset: at the crash point the naive job had saved its progress but not yet written
