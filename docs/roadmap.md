@@ -23,6 +23,22 @@ table: scenario × naive/correct × error rate.
 Reconciliation job: daily D-2 window, compare CH vs Iceberg core metrics, alert at
 >0.1%; pair with drift injection to show the curve jump on the injection day.
 
+## Flink scenarios S6 to S9 — DONE (2026-12-29, see docs/FINDINGS.md, ADR-006)
+
+Delivered: one PyFlink job for revenue per hour, one test harness, four scenarios
+with a wrong and a right version each (late order, replay after restore, allowed
+lateness with an append sink, state in a Python attribute), mutation checks, a
+separate image and CI job. The CI job has not run yet.
+
+Not built, in rough order of value:
+- A real kill instead of a cancel, restoring from a periodic checkpoint. Needs a
+  way to gate a test on "checkpoint N is complete".
+- A Kafka sink with transactions and a reader with `read_committed`, as the
+  second fix for S7.
+- More than one partition: idle partition and the watermark.
+- The other rows of "Common Flink pitfalls not tested here" in FINDINGS.
+- Find out why the JVM started by PyFlink grows with every job start.
+
 ## Phase 3 — Load + FINDINGS + de-marketized README
 
 - k6 load test of the ingest gateway and the seam query; concurrency vs p50/p99;
@@ -35,4 +51,4 @@ Reconciliation job: daily D-2 window, compare CH vs Iceberg core metrics, alert 
 
 CDC upsert / mutable seam (Paimon, equality-deletes, temporal join); schema
 registry; autoscaling; multi-region; REST/JDBC Iceberg catalog; HTTP /gmv endpoint
-with caching for high-QPS serving.
+with caching for high-QPS serving. Moving the landing job to Flink (ADR-006 keeps it in Python).

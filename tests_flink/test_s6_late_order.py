@@ -7,8 +7,6 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-import pytest
-
 LATE_AMOUNT = Decimal("25.00")
 
 
