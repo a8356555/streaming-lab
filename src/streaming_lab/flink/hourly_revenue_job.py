@@ -2,7 +2,8 @@
 
 Orders arrive as JSON on a Kafka topic (the OrderEvent wire format). The job groups
 them into one-hour windows by event time (the time written in the order, not the
-time the job reads it) and writes one JSON record per hour to an output topic.
+time the job reads it) and writes one JSON record per hour to an output topic. S12
+uses the same job with one-day windows.
 
 A watermark is the job's claim "I have seen every order up to this time". Flink
 closes an hour when the watermark passes its end. An order that arrives after that
@@ -59,6 +60,9 @@ class JobParams:
     day_total: str = "off"
     # S11: count each event_id once per window.
     dedup_event_id: bool = False
+    # S12: window length, and how far the window start is moved from UTC.
+    window_ms: int = HOUR_MS
+    window_offset_ms: int = 0
 
 
 class OrderEventTime(TimestampAssigner):
@@ -153,7 +157,9 @@ def start(params: JobParams, restore_from: str | None = None) -> JobClient:
 
     late_tag = OutputTag("late-orders", Types.STRING())
     windowed = orders.key_by(lambda _: "all", key_type=Types.STRING()).window(
-        TumblingEventTimeWindows.of(Time.milliseconds(HOUR_MS))
+        TumblingEventTimeWindows.of(
+            Time.milliseconds(params.window_ms), Time.milliseconds(params.window_offset_ms)
+        )
     )
     if params.allowed_lateness_ms:
         windowed = windowed.allowed_lateness(params.allowed_lateness_ms)
