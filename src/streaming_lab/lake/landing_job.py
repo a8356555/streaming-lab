@@ -203,6 +203,7 @@ class LandingJob:
             self.cfg.lateness_window_ms,
             previous_t_ms=self.state.watermark_t_ms,
             expected_partitions=self.cfg.num_partitions,
+            global_max=self.cfg.watermark_global_max,
         )
         seq = self.state.commit_seq + 1
 

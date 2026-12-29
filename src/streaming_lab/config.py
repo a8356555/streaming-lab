@@ -44,6 +44,8 @@ class Config:
     # --- Watermark ---
     # Max out-of-orderness the generator injects; T = min over partitions of max event_time, minus this.
     lateness_window_ms: int = int(_env("LATENESS_WINDOW_MS", "1000"))
+    # S3's wrong setup: take the maximum over partitions instead of the minimum. Tests only.
+    watermark_global_max: bool = _env("WATERMARK_GLOBAL_MAX", "0") == "1"
 
     # --- Ground truth (independent verification path) ---
     ground_truth_path: str = _env("GROUND_TRUTH_PATH", "/data/ground_truth.jsonl")

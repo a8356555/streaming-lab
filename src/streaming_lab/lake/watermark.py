@@ -31,18 +31,20 @@ def compute_watermark(
     lateness_window_ms: int,
     previous_t_ms: int = 0,
     expected_partitions: int | None = None,
+    global_max: bool = False,
 ) -> int:
     """Return the new safe watermark T (epoch millis), monotonic vs previous.
 
     ``per_partition_max_ms`` maps partition -> max event_time committed for that
     partition. ``expected_partitions``: if given and any expected partition has
     not yet contributed a max, T cannot advance past ``previous_t_ms`` (an
-    unseen partition may still deliver old events).
+    unseen partition may still deliver old events). ``global_max`` is the wrong
+    version for scenario S3: the bound comes from the fastest partition.
     """
     if expected_partitions is not None and len(per_partition_max_ms) < expected_partitions:
         return previous_t_ms
     if not per_partition_max_ms:
         return previous_t_ms
-    min_max = min(per_partition_max_ms.values())
-    candidate = min_max - lateness_window_ms
+    bound = max if global_max else min
+    candidate = bound(per_partition_max_ms.values()) - lateness_window_ms
     return max(previous_t_ms, candidate)
