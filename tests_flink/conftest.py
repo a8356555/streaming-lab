@@ -89,7 +89,7 @@ class Lab:
         """Revenue per hour from the orders this test sent. Does not touch Flink."""
         out: dict[int, Decimal] = defaultdict(Decimal)
         for o in self.sent:
-            out[(o.event_time_ms - BASE_MS) // HOUR_MS] += o.amount
+            out[(o.event_time_ms - BASE_MS) // HOUR_MS] += o.gmv_delta()
         return dict(out)
 
     # --- job ---
