@@ -35,9 +35,21 @@ Not built, in rough order of value:
   way to gate a test on "checkpoint N is complete".
 - A Kafka sink with transactions and a reader with `read_committed`, as the
   second fix for S7.
-- More than one partition: idle partition and the watermark.
-- The other rows of "Common Flink pitfalls not tested here" in FINDINGS.
+- A quiet source or an idle partition, and the watermark.
+- The other rows of "Other Flink pitfalls, not tested here" in FINDINGS.
 - Find out why the JVM started by PyFlink grows with every job start.
+
+## Scenarios S10 to S12, stronger S3 and S9 — DONE (2026-12-29, see docs/FINDINGS.md)
+
+Delivered: a dead-letter topic for the landing job (S10), dedup inside the window
+(S11), a day boundary in the shop's time zone (S12), a wrong seam count for S3 on the
+real pipeline, and S9 as a wrong amount of money instead of an empty field.
+
+Not built:
+- A check that a parsed order fits the lake table. An amount of `1.234` or `NaN` still
+  blocks the landing job (FINDINGS, S10).
+- A dead-letter path in the Flink job, and a reader or an alert for the dead-letter topic.
+- Days in a zone with daylight saving time (S12).
 
 ## Phase 3 — Load + FINDINGS + de-marketized README
 

@@ -30,8 +30,9 @@ patterns under test: `CheckpointingMode.EXACTLY_ONCE` set on every job, and
 **Option A.**
 
 - **What the code does.** `src/streaming_lab/flink/hourly_revenue_job.py` is one job
-  with three switches (late side output, allowed lateness, where the previous
-  hour's revenue is kept). `tests_flink/conftest.py` starts it in a local
+  with one switch per scenario (late side output, allowed lateness, where the day
+  total is kept; since S11 and S12 also dedup inside the window, and window length
+  and offset). `tests_flink/conftest.py` starts it in a local
   mini-cluster (one JVM inside the test container, parallelism 1) and reads the
   result from ClickHouse. The landing job, the seam query and their tests are not
   touched.
@@ -41,7 +42,7 @@ patterns under test: `CheckpointingMode.EXACTLY_ONCE` set on every job, and
   connector 5.1.0 for 2.2.x and 2.3.x only, so no connector was confirmed for it.
   The PyFlink calls the job needs (side output for late data, allowed lateness,
   `trigger_savepoint`) were checked in the installed 1.20.6 package before use.
-- **Evidence.** 9 tests in `tests_flink/`; wrong and right numbers and the limits
+- **Evidence.** 13 tests in `tests_flink/`; wrong and right numbers and the limits
   of each test are in `docs/FINDINGS.md`.
 - **Cost.** The Flink image is 1.66 GB. The JVM that PyFlink starts grew by about
   30 MB per job start in one measured run (355 MB early in a pytest session, 730 MB
@@ -52,7 +53,7 @@ patterns under test: `CheckpointingMode.EXACTLY_ONCE` set on every job, and
 
 A mini-cluster in one JVM is not a Flink cluster. Nothing here tests more than one
 partition, parallelism above 1, a killed process, periodic checkpoints or Kafka
-transactions. `docs/FINDINGS.md` lists these under "Common Flink pitfalls not
+transactions. `docs/FINDINGS.md` lists these under "Other Flink pitfalls, not
 tested here".
 
 ## Reversal trigger

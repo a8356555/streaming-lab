@@ -1,14 +1,15 @@
 # FINDINGS
 
-> Every number here comes from a test run. Rows S1 to S5 were recorded on 2026-12-26
-> and their tests passed again on 2026-12-29 (17 passed in 166 s, with the same figures for S4 and S5). Rows S6 to S9 were
-> measured on 2026-12-29. Each section names the file it rests on.
+> Every number here comes from a test run. Rows S1, S2, S4 and S5 were recorded on
+> 2026-12-26 and their tests passed again on 2026-12-29 (26 passed in 375 s,
+> with other jobs on the machine). Rows S3 and S6 to
+> S12 were measured on 2026-12-29. Each section names the file it rests on.
 
 The business question behind all of it: **what was revenue, and is the number
-still right after a late order, a duplicate, a crash or a restart?** S1 to S5 ask
+still right after a late order, a duplicate, a crash or a restart?** S1 to S5 and S10 ask
 it of total GMV (gross merchandise value: created orders minus cancelled ones) on
-the Kafka to ClickHouse + Iceberg pipeline. S6 to S9 ask it of revenue per hour on
-a Flink job.
+the Kafka to ClickHouse + Iceberg pipeline. S6 to S9, S11 and S12 ask it of
+revenue per hour or per day on a Flink job.
 
 ## All scenarios
 
@@ -19,18 +20,21 @@ going through the system under test.
 |---|---|---|---|---|---|---|---|
 | S1 | late event at the seam | lateness window 1,000 ms, event is 5,000 ms late | seam count = ground truth − 1 | window 8,000 ms | = ground truth | a client that was offline sends an old event | `test_chaos_late_events` |
 | S2 | producer sends 2,000 events twice | count the rows in storage | 22,000 (+10%) | seam query dedups by `event_id` | 20,000 = ground truth, count and GMV | a producer retries after a timeout | `test_chaos_duplicate` |
-| S3 | events arrive out of order | one watermark from the global maximum (unit test only) | T = 9,000 where only 1,000 is safe (arithmetic on the unit-test input, not a pipeline run) | minimum over the per-partition maxima | 20,000 events with 30% moved: count and GMV = ground truth | one partition is read ahead of another | `test_watermark_unit`, `test_chaos_reorder` |
+| S3 | one partition is behind the others | one watermark from the global maximum | seam count 19,500 of 20,000; GMV 1,969,351.99 (truth 2,025,544.45) | minimum over the per-partition maxima | 20,000 and 2,025,544.45 = ground truth | one partition is read ahead of another | `test_chaos_reorder`, `test_watermark_unit` |
 | S4 | job is killed between its two commits | offset saved first, data second | 30,000 of 50,000 rows, 40% lost for good | offset and data in one commit | 50,000 = ground truth | a job that commits Kafka offsets on its own schedule is killed by a deploy or by the kernel | `test_chaos_crash_naive_vs_correct` |
 | S5 | two code paths compute the same figure | ClickHouse view counts cancellations as orders | ClickHouse GMV 5,007,271.25 vs lake 2,010,846.21 (149% higher); alert fires | both paths agree | 0 alerts | a bug fix lands on one of two pipelines | `test_reconciliation_drift` |
 | S6 | order arrives after its hour was closed | Flink default: drop it | hour 0 = 150.00, ground truth 175.00, no record of the missing 25.00 | late orders go to a side output | 150.00 + 25.00 late = 175.00; the late table holds exactly that order | an hourly report is written, then a delayed order for that hour arrives | `test_s6_late_order` |
 | S7 | restore from a savepoint, sink only appends | `EXACTLY_ONCE` checkpointing mode, append table | hour 2 = 130.00 (truth 65.00), hour 3 = 160.00 (truth 80.00) | sink keyed by hour | 65.00 and 80.00 | a redeploy from a savepoint taken before the last output | `test_s7_replay_after_restore` |
 | S8 | allowed lateness, sink only appends | append table | hour 0 = 325.00 (rows 150.00 and 175.00; truth 175.00) | sink keyed by hour, last row wins | 175.00 | allowed lateness is switched on to fix S6 | `test_s8_allowed_lateness` |
-| S9 | state kept in a Python attribute | `self.last_revenue` on the function object | previous-hour figure for the first hour after restore: empty (truth 40.00) | Flink keyed state | 40.00 | any restart of a PyFlink job that counts in `self.something` | `test_s9_python_instance_state` |
+| S9 | state kept in a Python attribute | `self.last_total` on the function object | day total in the first hour after a restore = 65.00 (truth 205.00) | Flink keyed state | 205.00 | any restart of a PyFlink job that counts in `self.something` | `test_s9_python_instance_state` |
+| S10 | one record cannot be parsed | no error handling around the parser | 400 of 999 good rows after three runs; stored offset stays at 400 | the record goes to a dead-letter topic | 999 rows and GMV = ground truth; one dead letter (partition 0, offset 400, reason) | a producer writes `N/A` into the amount field | `test_s10_poison_message` |
+| S11 | the same order arrives twice inside an hour | sum every record | hour 0 = 200.00 (truth 100.00) | dedup by `event_id` inside the window function | 100.00 | a producer retries, and the job sums before anything dedups | `test_s11_duplicate_in_window` |
+| S12 | the shop's day is not the UTC day | one-day window without an offset | 15 Nov = 75.00 (truth 150.00); 100.00 is reported on 14 Nov | window offset of −8 h | 15 Nov = 150.00, 16 Nov = 25.00 | a daily report for a shop in Taipei (UTC+8) | `test_s12_day_boundary` |
 
 The 40% in S4 depends on where the test places the crash (after 20,000 of 50,000
 records). A crash at another point loses a different share.
 
-## S1 to S5: the Kafka to ClickHouse + Iceberg pipeline
+## S1 to S5 and S10: the Kafka to ClickHouse + Iceberg pipeline
 
 Terms: the *lake* is the Iceberg table. The *seam query* reads one time T (the
 watermark: every event older than T is in the lake) and takes events before T from
@@ -61,12 +65,16 @@ the lake and the rest from ClickHouse.
 - **Mechanism.** With several partitions, the highest event time overall can come
   from a partition that is read far ahead. Taking the minimum of the per-partition
   maxima keeps T behind the slowest partition.
-- **How the test forces it.** The unit test feeds maxima of 10,000 and 2,000 with
-  W = 1,000 and asserts T = 1,000. The end-to-end test moves 30% of 20,000 events
-  and asserts exact count and GMV on the correct path.
-- **Limit.** The wrong version exists only as a mutation of the unit test
-  (`min` changed to `max` turns 2 unit tests red). No end-to-end run shows a
-  global-max watermark losing data.
+- **How the test forces it.** The test chooses the partition of each of 20,000 orders.
+  It lands 19,500. The last 500 orders of partition 1 are produced after the landing
+  job has stopped, so ClickHouse has them and the lake does not. Wrong
+  (`watermark_global_max` in `src/streaming_lab/config.py`): T has passed all 500, the
+  seam looks for them in the lake, and the count is 19,500. GMV is short by exactly
+  the sum of those 500 orders. Right: T stays below them, count and GMV are exact. A
+  second test moves 30% of 20,000 events to the end and asserts exact count and GMV.
+- **Limit.** The wrong number is temporary: the test lands the 500 orders afterwards
+  and the count is 20,000 again. A report read before that is wrong and raises no
+  error. The skew is placed by hand; no test makes a consumer fall behind by itself.
 
 ### S4 Crash between two commits
 
@@ -91,18 +99,46 @@ the lake and the rest from ClickHouse.
 - **How the test forces it.** The view is created with cancellations relabelled as
   creations. The test asserts a GMV alert and no count alert; without the change
   it asserts no alert.
-- **Limit.** A mistake made the same way on both sides does not show. Only tests
-  call `reconcile`; nothing schedules it or delivers the alert.
+- **Limit.** A mistake made the same way on both sides does not show. If a producer
+  starts to send cents where it sent dollars, no alert fires, because both paths are
+  wrong alike. Only tests call `reconcile`; nothing schedules it or delivers the alert.
 
-## S6 to S9: hourly revenue on Flink
+### S10 Poison message
 
-Setup shared by all four (`src/streaming_lab/flink/hourly_revenue_job.py`,
+- **Mechanism.** A poison message is a record that makes the job fail each time it is
+  read. Without error handling, `OrderEvent.from_json` raises before the batch commits.
+  The stored offset stays in front of the record, so a restart reads it again. All
+  orders behind it wait. 10x Banking described this in 2021: "Everything was blocked
+  and our system couldn't process anything."
+  ([source](https://www.10xbanking.com/engineering/bulletproofing-kafka-and-avoiding-the-poison-pill),
+  read 2026-12-29).
+- **How the test forces it.** 1,000 orders in one partition, batches of 100, the amount
+  at offset 400 is `N/A`. Wrong: three runs raise, the lake holds 400 rows, the stored
+  offset is 400. Right (`dead_letter_topic` is set): 999 rows, the same ids and GMV as
+  the ground truth over the good orders, and one dead letter. It holds the original
+  bytes; partition 0, offset 400 and the reason are in its headers. Four more cases
+  check that the stored offset moves past a skipped record: the last record of a
+  batch, a first batch and a last batch of only bad records, and one bad record alone
+  at the end of the topic.
+- **Limit.** The dead letter and the commit are two steps. The job stores the dead
+  letter first. If it dies before the commit, the next run writes the same dead letter
+  again; a test makes the commit fail once and finds two dead letters and 999 correct
+  rows. A reader of that topic can dedup by source partition and offset.
+  Only parse errors are caught. An amount that parses but does not fit the table, such
+  as `1.234` or `NaN`, still fails at the commit and blocks the job as before; this was
+  seen in a hand run and has no test. A skipped record is missing from revenue until
+  someone repairs it, and nothing here reads the dead-letter topic or raises an alert.
+  ClickHouse reads orders by its own path, which this test does not cover.
+
+## S6 to S9, S11 and S12: revenue per hour or day on Flink
+
+Setup shared by all six (`src/streaming_lab/flink/hourly_revenue_job.py`,
 `tests_flink/conftest.py`):
 
 - Orders are read from a one-partition Kafka topic by one PyFlink job at
   parallelism 1 (one copy of each operator), in a local mini-cluster: one JVM
   inside the test container. Flink 1.20.6, Kafka connector 3.4.0-1.20.
-- The job groups orders into one-hour windows by *event time* (the time written in
+- The job groups orders into one-hour windows (S12: one-day windows) by *event time* (the time written in
   the order). A *watermark* is the job's claim "I have seen every order up to this
   time"; here it is the highest event time read so far. Flink closes an hour when
   the watermark passes its end, so in these tests an hour closes when the first
@@ -112,9 +148,10 @@ Setup shared by all four (`src/streaming_lab/flink/hourly_revenue_job.py`,
   record is a row, and a report sums the rows of an hour. "Keyed" is a
   `ReplacingMergeTree` table keyed by hour, read with `FINAL`: the record with the
   highest output-topic offset wins.
-- Ground truth is the sum per hour of the orders the test sent, as exact Decimal.
+- Ground truth is the sum per hour (S12: per day in Taipei) of the orders the test
+  sent, as exact Decimal.
 - Every wait polls the sink until a named row is there. No test waits a fixed time.
-- Each test sends 4 to 7 orders. These tests show what the job does in a given
+- Each test sends 2 to 7 orders. These tests show what the job does in a given
   order of events. They say nothing about load.
 
 ### S6 Late order after the hour is closed
@@ -138,7 +175,12 @@ Setup shared by all four (`src/streaming_lab/flink/hourly_revenue_job.py`,
   example `realtime_metrics_job.py` lines 340 to 343) makes Flink's own state
   consistent with a position in the input. It does not take back records already
   written to a sink. After a restore the job reads again from the position stored
-  in the snapshot and writes those hours a second time.
+  in the snapshot and writes those hours a second time. From a Netflix talk in
+  2020: "Every time your app restarts, you're going to produce duplicates."
+  ([source](https://www.infoq.com/presentations/netflix-event-stream-flink/), read
+  2026-12-29).
+- **Same cause, not run here.** Re-running the job from the earliest offset into an
+  append table doubles every hour for the same reason.
 - **How the test forces it.** The checkpoint interval is one hour, so the only
   snapshot is the savepoint (a snapshot taken on request) that the test takes
   after hours 0 and 1 are in the sink. Then hours 2 and 3 are written. The test
@@ -150,8 +192,8 @@ Setup shared by all four (`src/streaming_lab/flink/hourly_revenue_job.py`,
 - **Limit.** The failure is a clean cancel, not a kill, and the snapshot is a
   savepoint, not a periodic checkpoint. A killed job restoring from its last
   checkpoint replays for the same reason, but that was not run. The right version
-  works because the replayed records are identical. Kafka transactions, the other
-  common fix, were not tested. `test_savepoint_restore` is the baseline: with no
+  works because the replayed records are identical. Kafka transactions, another
+  fix, were not tested. `test_savepoint_restore` is the baseline: with no
   order read between savepoint and cancel, nothing is lost or written twice.
 
 ### S8 Allowed lateness with an append sink
@@ -174,26 +216,65 @@ Setup shared by all four (`src/streaming_lab/flink/hourly_revenue_job.py`,
   line 34 sets it to 0, lines 48 to 51 read and update it). A savepoint holds
   Flink state. It does not hold attributes of Python objects, so a restored job
   starts with the initial value.
-- **How the test forces it.** The job reports each hour with the previous hour's
-  revenue. Hours 0 and 1 are written (hour 1 reports 100.00 as previous, in both
-  versions). Savepoint, cancel, restore, then hour 2 is written. Wrong
-  (`self.last_revenue`): previous is empty. Right (keyed state reached through
-  `context.global_state()`): previous is 40.00.
-- **Limit.** Only a restore was tested. With parallelism above 1 or more than one
-  key, an attribute is also shared between keys on the same worker and split
-  between workers. That was not run.
+- **How the test forces it.** The job reports each hour with the shop's revenue since
+  midnight. Hours 0 and 1 are written (100.00 and 40.00; the day total is 140.00 in
+  both versions). Savepoint, cancel, restore, then hour 2 is written with 65.00. Wrong
+  (`self.last_total`): the day total is 65.00, only the hour closed since the restore. Right
+  (keyed state reached through `context.global_state()`): 205.00. The right test also
+  checks that the total starts again at 0 on the next shop day.
+- **Limit.** The total was not run together with allowed lateness (S8). From the code,
+  an hour that fires twice would be added twice. Only a restore was tested. With
+  parallelism above 1 or more than one key, an attribute is also shared between keys
+  on the same worker and split between workers. That was not run.
 
-### Mutation checks for S6 to S9
+### S11 Duplicate order inside a window
 
-Each right-version test was pointed at the wrong setup once and went red
+- **Mechanism.** Two copies of one order fall into the same hour and the job adds both.
+  The sink then holds one sum per hour and no `event_id`. The query-time dedup of S2
+  cannot repair this, because it needs the single orders. The dedup has to happen
+  before the sum. Zalando reported in 2026 a duplicate rate of about 0.2% by event id
+  in the output stream of an ad-event pipeline
+  ([source](https://engineering.zalando.com/posts/2026/07/migrating-ad-event-processing-to-flink.html),
+  read 2026-12-29).
+- **How the test forces it.** One order of 100.00 at 0:10 is sent twice with the same
+  `event_id`, then an order at 1:05 closes the hour. The ground truth counts the order
+  once. Wrong: 200.00. Right (`dedup_event_id`): 100.00. Both tests check that the sink
+  has one row for the hour with an empty `event_id`.
+- **Limit.** The dedup sees one window only. A copy that arrives after the hour closed
+  is handled as a late order (S6), not as a duplicate. The window keeps every order of
+  the hour until it closes, so memory grows with the orders per hour; this was not
+  measured.
+
+### S12 Day boundary
+
+- **Mechanism.** A one-day window without an offset starts at 00:00 UTC. In Taipei
+  (UTC+8) that is 08:00, so orders before 08:00 are reported on the day before.
+- **How the test forces it.** Orders of 100.00 at 07:00 and 50.00 at 09:00 on
+  15 November 2023, and 25.00 at 02:00 on 16 November, all Taipei time. A fourth order
+  on 17 November closes the second day. Wrong: 14 November holds 100.00 and
+  15 November 75.00. Right (`window_offset_ms` of −8 hours): 15 November holds 150.00
+  and 16 November 25.00. The ground truth takes each order's date from Python's
+  `timezone(timedelta(hours=8))`, not from the job's offset.
+- **Limit.** One fixed offset is right for Taipei, which has no daylight saving time.
+  In a zone that changes its clocks, the offset is wrong for part of the year, and the
+  days of the change have 23 or 25 hours.
+
+### Mutation checks for S3 and S6 to S12
+
+Each right-version test was run once with the fix removed and went red
 (2026-12-29), then the change was reverted:
 
 | scenario | change | result |
 |---|---|---|
+| S3 | right test with the global-maximum watermark | failed: T is above the orders that are behind; seam count 19,500, expected 20,000 |
 | S6 | right test without the side output | failed: "sink never showed the late order" |
 | S7 | right test on the append table | failed: hour 2 is 130.00, expected 65.00 |
 | S8 | right test on the append table | failed: rows 150.00 and 175.00 for hour 0 |
-| S9 | right test with the Python attribute | failed: previous is empty, expected 40.00 |
+| S9 | right test with the Python attribute | failed: day total is 65.00, expected 205.00 |
+| S10 | right test without the dead-letter topic | failed: `InvalidOperation` from the parser |
+| S10 | stored offset taken from the good records only | 3 of the 4 offset cases failed, for example with stored offset 900, expected 1,000. The case with a bad first batch passed, because later batches move the offset |
+| S11 | right test without the dedup | failed: hour 0 is 200.00, expected 100.00 |
+| S12 | right test without the window offset | failed: 14 November 100.00 and 15 November 75.00 |
 
 ### How the Flink tests were run
 
@@ -203,10 +284,11 @@ Measured on a shared 7.3 GB machine, 2026-12-29, with memory limits of 1 GiB
 | measure | result |
 |---|---|
 | spike: S6 wrong, S6 right and the savepoint baseline, 20 runs in a row | 20 of 20 passed |
-| full Flink suite (9 tests, one pytest process per file), 10 runs in a row | 10 of 10 passed |
+| Flink suite before S11 and S12 (9 tests, one pytest process per file), 10 runs in a row | 10 of 10 passed |
 | peak memory, the three containers summed | 1,608 MiB in the spike runs, 1,438 MiB in the full-suite runs |
 | slowest test, call phase | 24.3 s at most in the 10 full-suite runs (the machine was busy); 2.6 to 11.7 s in single runs |
-| one run of all 9 tests | 121 s in a single `make flink-test`; about 170 s per run in the 10-run loop (28 min 20 s) |
+| one run of those 9 tests | 121 s in a single `make flink-test`; about 170 s per run in the 10-run loop (28 min 20 s) |
+| one run of all 13 tests | 250 s in a single `make flink-test`, with other jobs using most of the memory |
 | Flink image size | 1.66 GB |
 
 The JVM that PyFlink starts grew during a pytest session: 355 MB early on, 730 MB
@@ -217,28 +299,30 @@ near the end of 9 tests (14 job starts) in one process. The container reached it
 The CI job for these tests (`flink` in `.github/workflows/ci.yml`) has not run:
 it needs a push.
 
-## Common Flink pitfalls not tested here
+## Other Flink pitfalls, not tested here
 
-Background knowledge. These rows were written from memory and were not checked
-against the Flink documentation or by a test in this repo.
+Background knowledge. Except for the quoted accounts, these rows were written from
+memory and were not checked against the Flink documentation or by a test in this repo.
 
 | pitfall | what goes wrong | why it is not tested here |
 |---|---|---|
-| idle partition | one partition without data holds the watermark back and no window closes | the topics here have one partition. The lab's own watermark has the same gap (ADR-002, option E not built) |
-| Kafka transactions and `read_committed` | an exactly-once Kafka sink writes inside transactions; a reader left at the default isolation level also sees records of transactions that are later aborted | the sink here is at-least-once without transactions |
+| quiet source or idle partition | the watermark moves only when an order is read. With one partition, the last hour stays open until the next order arrives. With several, one partition without data holds back all windows | every test sends a later order that closes the hour. The lab's own watermark has the same gap (ADR-002, option E not built) |
+| poison message in the Flink job | `json.loads` in the timestamp assigner (`OrderEventTime`) has no error handling, the same hazard as S10: a malformed record fails the job, and a restart from the same position reads it again. `N/A` as amount passes there and fails later, in the window function | S10 runs on the landing job only |
+| Kafka transactions and `read_committed` | an exactly-once Kafka sink writes inside transactions; a reader at isolation level `read_uncommitted` also sees records of transactions that are later aborted. That level is the default of the Java consumer; librdkafka, which ClickHouse uses, defaults to `read_committed` (both from memory, not checked) | the sink here is at-least-once without transactions |
 | transaction timeout | a job that is down longer than the producer's transaction timeout loses the records of the open transaction | needs transactions and a long outage |
 | operator uid | state in a savepoint is matched to operators by uid; without fixed uids a changed job may not find its state | the job sets uids and is not changed between savepoint and restore |
-| state growth without TTL | state for keys that never come back is kept forever | one key, tests last seconds |
+| state growth without TTL | state for keys that never come back is kept forever. Netflix, 2020: "Having a state grow unboundedly can crash your app." ([source](https://www.infoq.com/presentations/netflix-event-stream-flink/)). Zalando, 2026: an expiration queue grew to about 70 million entries ([source](https://engineering.zalando.com/posts/2026/07/migrating-ad-event-processing-to-flink.html)). Both read 2026-12-29 | one key, tests last seconds |
 | hot key and backpressure | one key receives most records, its worker falls behind and slows the whole job and its checkpoints | parallelism 1, fewer than 10 records per test, no load test |
 | processing time | windows by wall-clock time give different results when the same data is read again | every window here uses event time; a wall-clock test could not be gated on a row |
 | joins with late data | a record that arrives after its partner's state was removed finds no match | the job has no join |
 | restart without a checkpoint | a job started with no snapshot has empty state and begins at its configured start position | every restore here uses a savepoint |
 
-## Mutation checks for S1 to S5 (recorded 2026-12-26)
+## Mutation checks for S1 to S5 (recorded 2026-12-26, S2 and S3 repeated 2026-12-29)
 
-- Watermark fix `min`→`max` (per-partition-min → global-max): `test_watermark_unit`
-  goes from green to **2 failed** (test_min_across_partitions_not_max,
-  test_advances_when_all_partitions_present), then reverts. The fix is load-bearing.
+- Watermark fix `min`→`max` (per-partition-min → global-max): **3 failed**, two in
+  `test_watermark_unit` (test_min_across_partitions_not_max,
+  test_advances_when_all_partitions_present) and the right version of S3 in
+  `test_chaos_reorder`.
 - Crash scenario is self-mutating: the same crash point on the naive path yields
   30,000 while correct yields 50,000 — the `correct == ground_truth` assertion has
   teeth because the fix-absent path is measured in the same test.
@@ -327,7 +411,7 @@ Writing the boundaries down is the point of a correctness lab, not an admission.
 
 ## Known limitations and next steps
 
-L1–L3 above still apply. These come from the Phase 2 code (S1 to S5); the limits of S6 to S9 are in their sections:
+L1–L3 above still apply. These come from the Phase 2 code (S1 to S5); the limits of S6 to S12 are in their sections:
 
 - **No load test.** Throughput and latency of the landing job and the seam query
   are unknown. Planned in `docs/roadmap.md` (Phase 3), not done.

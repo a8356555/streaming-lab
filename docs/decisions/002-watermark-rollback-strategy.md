@@ -90,11 +90,12 @@ it with a larger static window. T stays monotonic; option G, rolling a published
 back, stays rejected. A late side-path (option H) is backlog and is not built.
 
 **Test coverage gap (tracked):** `test_watermark_safety` is a steady-state check
-(all events drained → no loss below T). The dynamic property, that T never runs
-ahead of what is already landed under live partition skew, is covered by unit
-tests (per-partition-min vs global-max) and by a reordered-arrival end-to-end test
-(`tests/test_chaos_reorder.py`). An end-to-end test with skew induced at run time
-is not built (see `docs/FINDINGS.md`, out-of-order row).
+(all events drained → no loss below T). That T does not run ahead of a partition that
+is behind is covered by unit tests (per-partition-min vs global-max) and, since
+2026-12-29, by an end-to-end test that holds back 500 orders of one partition: the
+global maximum gives 19,500 of 20,000, the per-partition minimum 20,000
+(`tests/test_chaos_reorder.py`). The skew is placed by hand. A test in which a
+consumer falls behind by itself is not built (see `docs/FINDINGS.md`, S3).
 
 ## Reversal trigger
 
