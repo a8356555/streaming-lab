@@ -39,3 +39,16 @@ jobs:
       - name: Teardown
         if: always()
         run: docker compose down -v
+
+  # Flink scenarios (tests_flink/): own image, only Redpanda and ClickHouse beside it.
+  flink:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the Flink image and start Redpanda, ClickHouse and Flink
+        run: docker compose --profile flink up -d --build flink
+      - name: Flink scenarios
+        run: make flink-test
+      - name: Teardown
+        if: always()
+        run: docker compose --profile flink down -v
