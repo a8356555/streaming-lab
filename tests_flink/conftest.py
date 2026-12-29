@@ -85,6 +85,11 @@ class Lab:
         self._producer.flush()
         self.sent.extend(orders)
 
+    def resend(self, order: OrderEvent) -> None:
+        """Send an order that was sent before. Not a new order, so truth() does not count it."""
+        self._producer.produce(self.in_topic, value=order.to_json().encode())
+        self._producer.flush()
+
     def truth(self) -> dict[int, Decimal]:
         """Revenue per hour from the orders this test sent. Does not touch Flink."""
         out: dict[int, Decimal] = defaultdict(Decimal)

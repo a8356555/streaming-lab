@@ -57,6 +57,8 @@ class JobParams:
     # S9: also report the shop's revenue since its midnight. "instance" keeps the total
     # in a Python attribute, "state" in Flink keyed state, "off" leaves it out.
     day_total: str = "off"
+    # S11: count each event_id once per window.
+    dedup_event_id: bool = False
 
 
 class OrderEventTime(TimestampAssigner):
@@ -65,14 +67,18 @@ class OrderEventTime(TimestampAssigner):
 
 
 class HourlyRevenue(ProcessWindowFunction):
-    def __init__(self, day_total: str):
+    def __init__(self, day_total: str, dedup_event_id: bool):
         self.day_total = day_total
+        self.dedup_event_id = dedup_event_id
         # Same pattern as self.last_window_count in
         # _materials/flink-reference/jobs/realtime_metrics_job.py (lines 34, 48-51).
         self.last_total = None
 
     def process(self, key, context, elements):
-        revenue = sum((OrderEvent.from_json(e).gmv_delta() for e in elements), Decimal(0))
+        orders = [OrderEvent.from_json(e) for e in elements]
+        if self.dedup_event_id:
+            orders = list({o.event_id: o for o in orders}.values())
+        revenue = sum((o.gmv_delta() for o in orders), Decimal(0))
         day_total = None
         if self.day_total == "instance":
             self.last_total = _add_to_day(self.last_total, context.window().start, revenue)
@@ -153,9 +159,9 @@ def start(params: JobParams, restore_from: str | None = None) -> JobClient:
         windowed = windowed.allowed_lateness(params.allowed_lateness_ms)
     if params.late_side_output:
         windowed = windowed.side_output_late_data(late_tag)
-    hours = windowed.process(HourlyRevenue(params.day_total), output_type=Types.STRING()).uid(
-        "hourly-revenue"
-    )
+    hours = windowed.process(
+        HourlyRevenue(params.day_total, params.dedup_event_id), output_type=Types.STRING()
+    ).uid("hourly-revenue")
 
     out = hours
     if params.late_side_output:
