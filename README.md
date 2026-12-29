@@ -6,9 +6,10 @@
 a duplicate, a crash or a restart?**
 
 This repo runs order events through two small pipelines. For nine failure
-scenarios it has a wrong setup and a right setup. A test asserts that the wrong
-setup really gives the wrong number, and that the right setup equals a ground
-truth computed straight from the generated orders, as an exact Decimal.
+scenarios it compares a wrong setup with a right setup. Tests assert the wrong
+number for eight of them; for S3 only the watermark formula is unit-tested, no
+pipeline run shows the loss. The right number is checked against a ground truth
+computed straight from the generated orders, as an exact Decimal (S5: no alert).
 
 | # | what happens | wrong setup gives | right setup gives |
 |---|---|---|---|
@@ -47,7 +48,7 @@ watermark T and splits: Iceberg for `event_time < T`, ClickHouse for `>= T`.
 | seam split at T | lake 99,341 (<T) + ClickHouse 659 (>=T) |
 | survives `kill -9` of the landing job (4 hard kills) | no loss, no duplicate rows |
 | pipeline suite (`make demo`) | **17 passed in 166 s** (2026-12-29) |
-| Flink suite (`make flink-test`) | **9 passed**, 121 s to 170 s for the five files (2026-12-29) |
+| Flink suite (`make flink-test`) | **9 passed** in about 2 minutes (2026-12-29) |
 
 A crash between the Parquet write and the commit leaves a file that no snapshot
 points to, and the batch is read again. It is never counted twice.
