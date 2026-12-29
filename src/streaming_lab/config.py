@@ -51,6 +51,8 @@ class Config:
     # --- Landing job micro-batch ---
     batch_max_events: int = int(_env("BATCH_MAX_EVENTS", "5000"))
     batch_max_seconds: float = float(_env("BATCH_MAX_SECONDS", "2.0"))
+    # Topic for records that cannot be parsed. Empty = off: such a record stops the job.
+    dead_letter_topic: str = _env("DEAD_LETTER_TOPIC", "")
 
     @property
     def orders_identifier(self) -> str:

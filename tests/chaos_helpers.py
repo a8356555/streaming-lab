@@ -4,6 +4,19 @@ from __future__ import annotations
 import subprocess
 import sys
 
+from confluent_kafka import Producer
+
+from streaming_lab.config import Config
+
+
+def produce_to_partitions(cfg: Config, records: list[tuple[int, bytes]]) -> None:
+    """Produce raw values to chosen partitions, in list order."""
+    producer = Producer({"bootstrap.servers": cfg.kafka_bootstrap, "enable.idempotence": True})
+    for partition, value in records:
+        producer.produce(cfg.topic, value=value, partition=partition)
+        producer.poll(0)
+    assert producer.flush(30) == 0
+
 
 def run_with_fault(module: str, env: dict, *, fault_crash_after: int) -> int:
     """Run a landing module that SIGKILLs itself after `fault_crash_after` reads.

@@ -24,9 +24,10 @@ import os
 import signal
 import time
 from dataclasses import dataclass, field
+from decimal import InvalidOperation
 
 import pyarrow as pa
-from confluent_kafka import OFFSET_BEGINNING, Consumer, TopicPartition
+from confluent_kafka import OFFSET_BEGINNING, Consumer, Producer, TopicPartition
 
 from streaming_lab.config import CONFIG, Config
 from streaming_lab.events.schema import OrderEvent
@@ -41,6 +42,12 @@ K_PART_MAX = "streaming-lab.watermark.per_partition_max_ms"
 K_BATCH_N = "streaming-lab.batch.event_count"
 K_SEQ = "streaming-lab.commit.seq"
 K_OBS_LATENESS = "streaming-lab.watermark.observed_max_lateness_ms"
+
+
+# What OrderEvent.from_json raises on a malformed record: bad UTF-8, bad JSON, an
+# unknown event_type or a bad integer (ValueError), a missing field (KeyError), a
+# value of the wrong JSON type or no value at all (TypeError), a bad amount (InvalidOperation).
+PARSE_ERRORS = (ValueError, KeyError, TypeError, InvalidOperation)
 
 
 def _maybe_crash(fault_crash_after: int, reads: int) -> None:
@@ -130,6 +137,12 @@ class LandingJob:
             }
         )
         self._assign_from_state()
+        self._dead_letters = (
+            Producer({"bootstrap.servers": cfg.kafka_bootstrap, "enable.idempotence": True})
+            if cfg.dead_letter_topic
+            else None
+        )
+        self._dead_letter_errors: list[str] = []
 
     def _assign_from_state(self) -> None:
         partitions = [
@@ -138,14 +151,47 @@ class LandingJob:
         ]
         self.consumer.assign(partitions)
 
-    def _commit_batch(self, batch: list[Record]) -> None:
-        """Write Parquet + stamp offsets/watermark into ONE Iceberg snapshot."""
+    def _send_dead_letter(self, msg, error: Exception) -> None:
+        """Queue the original bytes for the dead-letter topic; origin and reason go in headers."""
+        self._dead_letters.produce(
+            self.cfg.dead_letter_topic,
+            key=msg.key(),
+            value=msg.value(),
+            headers={
+                "source_topic": msg.topic(),
+                "source_partition": str(msg.partition()),
+                "source_offset": str(msg.offset()),
+                "reason": f"{type(error).__name__}: {error}",
+            },
+            on_delivery=lambda err, _: err and self._dead_letter_errors.append(str(err)),
+        )
+
+    def _flush_dead_letters(self) -> None:
+        """Raise unless every queued dead letter is stored: the commit skips those records."""
+        unsent = self._dead_letters.flush(30)
+        if unsent or self._dead_letter_errors:
+            raise RuntimeError(
+                f"dead letters not stored: {unsent} unsent, errors {self._dead_letter_errors}"
+            )
+
+    def _commit_batch(self, batch: list[Record], skipped: dict[int, int]) -> None:
+        """Write Parquet + stamp offsets/watermark into ONE Iceberg snapshot.
+
+        ``skipped`` maps partition -> offset of the last record sent to the
+        dead-letter topic since the previous commit. The stored offset moves past it
+        too, also when it is the last record of the batch or ``batch`` is empty. Its
+        event time is unknown, so it does not move the watermark.
+        """
+        if skipped:
+            self._flush_dead_letters()
         events = [r.event for r in batch]
 
         # next offset to consume per partition = max seen offset in batch + 1
         next_offsets = dict(self.state.offsets)
         for r in batch:
             next_offsets[r.partition] = max(next_offsets.get(r.partition, -1), r.offset + 1)
+        for partition, offset in skipped.items():
+            next_offsets[partition] = max(next_offsets.get(partition, -1), offset + 1)
 
         # per-partition max event_time (monotonic merge with prior state)
         part_max = dict(self.state.per_partition_max_ms)
@@ -163,7 +209,7 @@ class LandingJob:
         # Diagnostic: how far behind the running max did any event arrive? If this
         # exceeds the configured window W, the seam can drop late events -> the
         # signal that W (the conservative static lateness window) is too small.
-        global_max = max(part_max.values())
+        global_max = max(part_max.values(), default=0)
         obs_lateness = max(
             self.state.observed_max_lateness_ms,
             max((global_max - e.event_time_ms for e in events), default=0),
@@ -199,6 +245,8 @@ class LandingJob:
         after that many commits.
         """
         batch: list[Record] = []
+        skipped: dict[int, int] = {}  # partition -> last offset sent to the dead-letter topic
+        pending = 0  # records read since the last commit, skipped ones included
         last_flush = time.time()
         last_msg = time.time()
         committed = 0
@@ -208,34 +256,41 @@ class LandingJob:
                 msg = self.consumer.poll(0.2)
                 now = time.time()
                 if msg is None:
-                    if batch and (now - last_flush) >= self.cfg.batch_max_seconds:
-                        self._commit_batch(batch)
+                    if pending and (now - last_flush) >= self.cfg.batch_max_seconds:
+                        self._commit_batch(batch, skipped)
                         committed += 1
-                        batch = []
+                        batch, skipped, pending = [], {}, 0
                         last_flush = now
                         if max_batches and committed >= max_batches:
                             break
                     if idle_exit_ms and (now - last_msg) * 1000 >= idle_exit_ms:
-                        if batch:
-                            self._commit_batch(batch)
+                        if pending:
+                            self._commit_batch(batch, skipped)
                             committed += 1
-                            batch = []
                         break
                     continue
                 if msg.error():
                     continue
                 last_msg = now
-                event = OrderEvent.from_json(msg.value().decode())
-                batch.append(Record(msg.partition(), msg.offset(), event))
+                try:
+                    event = OrderEvent.from_json(msg.value())
+                except PARSE_ERRORS as e:
+                    if self._dead_letters is None:
+                        raise
+                    self._send_dead_letter(msg, e)
+                    skipped[msg.partition()] = msg.offset()
+                else:
+                    batch.append(Record(msg.partition(), msg.offset(), event))
+                pending += 1
                 reads += 1
                 # Deterministic fault injection: real SIGKILL at a precise mechanism
                 # point (records read, before any commit). The correct path has NOT
                 # advanced any offset here, so recovery loses nothing.
                 _maybe_crash(fault_crash_after, reads)
-                if len(batch) >= self.cfg.batch_max_events or (now - last_flush) >= self.cfg.batch_max_seconds:
-                    self._commit_batch(batch)
+                if pending >= self.cfg.batch_max_events or (now - last_flush) >= self.cfg.batch_max_seconds:
+                    self._commit_batch(batch, skipped)
                     committed += 1
-                    batch = []
+                    batch, skipped, pending = [], {}, 0
                     last_flush = now
                     if max_batches and committed >= max_batches:
                         break

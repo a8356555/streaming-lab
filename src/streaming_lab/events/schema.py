@@ -65,5 +65,5 @@ class OrderEvent:
         )
 
     @classmethod
-    def from_json(cls, line: str) -> "OrderEvent":
+    def from_json(cls, line: str | bytes) -> "OrderEvent":
         return cls.from_wire(json.loads(line))
