@@ -16,7 +16,7 @@ demonstrate* the atomic-commit mechanism, not to hide it.
 | **A. Pure-Python consumer + pyiceberg (chosen default)** | fewest components; the offset-in-snapshot mechanism is written explicitly and is *readable* — the whole teaching value; trivial to SIGKILL for the crash test | hand-rolled; no built-in backpressure/scaling; single writer |
 | B. Kafka Connect Iceberg sink | lightest managed option; production-grade | the atomic-commit mechanism is hidden inside the connector — the exact thing we want to show is a black box |
 | C. Spark Structured Streaming | mature Iceberg integration; scales | a JVM cluster to move two event types; heavy for a walking skeleton |
-| D. Flink | the "correct" answer for stateful streaming; its Iceberg sink *is* offset-in-snapshot |航母送外賣 (aircraft carrier to deliver takeout) for append-only ingest with no stateful windows; the Flink materials are kept as reference only (`_materials/flink-reference/`) |
+| D. Flink | built for stateful streaming (event-time windows, keyed state, savepoints). How its Iceberg sink stores progress was not checked for this repo, so no claim is made about it | 航母送外賣 (aircraft carrier to deliver takeout) for append-only ingest with no stateful windows; the 2023 Flink jobs are kept as reference (`_materials/flink-reference/`) |
 
 ## Recommendation (proposal only)
 
@@ -49,6 +49,9 @@ shortcut. B/C/D are the production answers.
 Reach for D (Flink) the moment the workload needs real stateful streaming
 (event-time windows, dual-stream joins, CEP) rather than append-and-commit; reach
 for B (Kafka Connect) if the goal shifts from "demonstrate" to "operate cheaply".
+
+Update 2026-12-29: [ADR-006](006-flink-for-stateful-scenarios-only.md) uses Flink for
+four hourly-window scenarios (S6 to S9). The landing job stays as decided here.
 
 Special case — Phase 4 throughput: if the single-threaded Python landing job hits a
 GIL/throughput ceiling, **that wall is itself a finding** (measure and report it);

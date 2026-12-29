@@ -19,8 +19,9 @@ snapshot summary with the next offsets + watermark T. The SqlCatalog pointer swa
 is atomic (a SQLite transaction), so data and progress are one transaction.
 Recovery reads offsets from the latest snapshot and seeks.
 - For: single source of truth; crash-atomic by construction; no second store to
-  keep consistent; identical in spirit to what Flink's Iceberg sink and Kafka
-  Connect's Iceberg sink do internally.
+  keep consistent. (An earlier version of this ADR said Flink's and Kafka
+  Connect's Iceberg sinks work the same way. That was never checked for this
+  repo, so the comparison is removed.)
 - Against: couples offset bookkeeping to the table format; the summary carries
   operational metadata (some consider snapshots "data only"); SqlCatalog is a
   single-writer bottleneck (fine for one landing job).
