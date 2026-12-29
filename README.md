@@ -7,8 +7,9 @@ a duplicate, a crash or a restart?**
 
 This repo runs order events through two small pipelines. For twelve failure
 scenarios it compares a wrong setup with a right setup. In every one a test
-asserts that the wrong setup misses the ground truth. The right number is checked against a ground truth
-computed straight from the generated orders, as an exact Decimal (S5: no alert).
+asserts that the wrong setup misses the ground truth. The right number is checked
+against a ground truth computed straight from the generated orders, as an exact
+Decimal (S5: no alert).
 
 | # | what happens | wrong setup gives | right setup gives |
 |---|---|---|---|

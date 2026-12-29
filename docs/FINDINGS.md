@@ -296,8 +296,9 @@ near the end of 9 tests (14 job starts) in one process. The container reached it
 1 GiB limit and began to swap; the 9 tests still passed. The cause was not investigated.
 `make flink-test` therefore runs one pytest process per file.
 
-The CI job for these tests (`flink` in `.github/workflows/ci.yml`) has not run:
-it needs a push.
+The CI job for these tests (`flink` in `.github/workflows/ci.yml`) passed on
+GitHub on 2026-12-29 for commit 230d2e9, in 4 min 17 s. That commit has S6 to S9 only.
+S10 to S12 and the new versions of S3 and S9 have not run there yet.
 
 ## Other Flink pitfalls, not tested here
 

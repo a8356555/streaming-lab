@@ -28,7 +28,8 @@ Reconciliation job: daily D-2 window, compare CH vs Iceberg core metrics, alert 
 Delivered: one PyFlink job for revenue per hour, one test harness, four scenarios
 with a wrong and a right version each (late order, replay after restore, allowed
 lateness with an append sink, state in a Python attribute), mutation checks, a
-separate image and CI job. The CI job has not run yet.
+separate image and CI job. The CI job passed on 2026-12-29 for commit
+230d2e9.
 
 Not built, in rough order of value:
 - A real kill instead of a cancel, restoring from a periodic checkpoint. Needs a
@@ -43,7 +44,8 @@ Not built, in rough order of value:
 
 Delivered: a dead-letter topic for the landing job (S10), dedup inside the window
 (S11), a day boundary in the shop's time zone (S12), a wrong seam count for S3 on the
-real pipeline, and S9 as a wrong amount of money instead of an empty field.
+real pipeline, and S9 as a wrong amount of money instead of an empty field. These have
+not run on GitHub yet.
 
 Not built:
 - A check that a parsed order fits the lake table. An amount of `1.234` or `NaN` still
