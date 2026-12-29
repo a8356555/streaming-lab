@@ -1,4 +1,4 @@
-.PHONY: up init demo test down logs shell demo-pipeline
+.PHONY: up init demo test down logs shell demo-pipeline flink-up flink-test
 
 # Bring up the single-node stack (Redpanda, ClickHouse, MinIO, bucket, app).
 up:
@@ -20,8 +20,15 @@ demo-pipeline:
 	docker compose exec -T app python -m streaming_lab.lake.landing_job --idle-exit-ms 5000
 	docker compose exec -T app python -m streaming_lab.query.service --once
 
+# Flink scenarios: a separate image and only the services they need.
+flink-up:
+	docker compose --profile flink up -d --build flink
+
+flink-test:
+	docker compose --profile flink exec -T flink pytest tests_flink -v
+
 down:
-	docker compose down -v
+	docker compose --profile flink down -v
 
 logs:
 	docker compose logs -f

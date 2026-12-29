@@ -14,4 +14,7 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-v --timeout=300"
-markers = ["integration: requires docker-compose stack up"]
+markers = [
+    "integration: requires docker-compose stack up",
+    "sink(kind): Flink tests only; 'append' or 'keyed' ClickHouse sink table",
+]

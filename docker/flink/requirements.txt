@@ -1,0 +1,7 @@
+# Flink scenario image only. The app image (requirements.txt) does not install these.
+# apache-flink 1.20.6 is the LTS line; it supports Python 3.8 to 3.11.
+apache-flink==1.20.6
+confluent-kafka==2.5.3
+clickhouse-connect==0.8.3
+pytest==8.3.3
+pytest-timeout==2.3.1

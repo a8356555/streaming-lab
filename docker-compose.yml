@@ -98,6 +98,28 @@ services:
         condition: service_healthy
     command: ["sleep", "infinity"]
 
+  # Flink scenarios (tests_flink/). Behind a profile, so "make up" does not start it.
+  # Start with: make flink-up  (brings up only redpanda, clickhouse and this).
+  flink:
+    profiles: ["flink"]
+    build:
+      context: .
+      dockerfile: docker/flink/Dockerfile
+    mem_limit: 1g
+    environment:
+      KAFKA_BOOTSTRAP: redpanda:9092
+      CH_HOST: clickhouse
+      CH_PORT: "8123"
+      CH_DATABASE: lake
+    volumes:
+      - .:/app
+    depends_on:
+      redpanda:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+    command: ["sleep", "infinity"]
+
 volumes:
   minio_data:
   app_data:
