@@ -24,8 +24,12 @@ demo-pipeline:
 flink-up:
 	docker compose --profile flink up -d --build flink
 
+# One pytest process per file: the JVM that PyFlink starts grows with every job
+# start (see docs/FINDINGS.md), so each file gets a fresh one.
 flink-test:
-	docker compose --profile flink exec -T flink pytest tests_flink -v
+	@set -e; for f in tests_flink/test_*.py; do \
+		docker compose --profile flink exec -T flink pytest $$f -v; \
+	done
 
 down:
 	docker compose --profile flink down -v
