@@ -67,7 +67,8 @@ Not built:
 ## Scenarios S15 and S16 — DONE (2026-12-30, see docs/FINDINGS.md)
 
 Delivered: ClickHouse keeps unknown event types out of the orders table (S15, a bug of this
-repo), and a test for two landing jobs at the same time (S16). These have not run on GitHub yet.
+repo), and a test for two landing jobs at the same time (S16). CI passed on
+2026-12-30 for commit ce7d98c, which has both.
 
 Not built:
 - A real deploy with two containers (S16).

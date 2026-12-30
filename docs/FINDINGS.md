@@ -412,7 +412,7 @@ near the end of 9 tests (14 job starts) in one process. The container reached it
 
 The CI job for these tests (`flink` in `.github/workflows/ci.yml`) passed on
 GitHub on 2026-12-29 for commit 230d2e9, in 4 min 17 s. CI passed again on 2026-12-30 for
-commit dc0d973, which has S1 to S14. S15 and S16 have not run there yet.
+commit ce7d98c, which has S1 to S16.
 
 ## Other Flink pitfalls, not tested here
 
