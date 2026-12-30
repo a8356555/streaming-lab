@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import time
 
+from confluent_kafka import KafkaError, KafkaException
 from confluent_kafka.admin import AdminClient, NewTopic
 
 from streaming_lab.config import CONFIG, Config
@@ -24,8 +25,8 @@ def create_topic(cfg: Config = CONFIG, partitions: int | None = None) -> None:
     for topic, f in fs.items():
         try:
             f.result()
-        except Exception as e:
-            if "already exists" not in str(e).lower():
+        except KafkaException as e:
+            if e.args[0].code() != KafkaError.TOPIC_ALREADY_EXISTS:
                 raise
 
 
