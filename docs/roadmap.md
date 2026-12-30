@@ -56,13 +56,21 @@ Not built:
 ## Scenarios S13 and S14 — DONE (2026-12-30, see docs/FINDINGS.md)
 
 Delivered: a limit on dead letters per batch in the landing job, a ClickHouse table for
-rows without an amount (S13), and tests for three ways to correct an old order (S14). These
-have not run on GitHub yet.
+rows without an amount (S13), and tests for three ways to correct an old order (S14). CI
+passed on 2026-12-30 for commit dc0d973, which has both.
 
 Not built:
 - A limit over time. Small batches can stay under the limit per batch (S13).
 - A way to read the rejected rows into ClickHouse again (S13).
 - A comparison with the source, for a change that upstream makes without an event (S14).
+
+## Scenarios S15 and S16 — DONE (2026-12-30, see docs/FINDINGS.md)
+
+Delivered: ClickHouse keeps unknown event types out of the orders table (S15, a bug of this
+repo), and a test for two landing jobs at the same time (S16). These have not run on GitHub yet.
+
+Not built:
+- A real deploy with two containers (S16).
 
 ## Phase 3 — Load + FINDINGS + de-marketized README
 

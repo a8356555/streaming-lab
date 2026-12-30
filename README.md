@@ -5,7 +5,7 @@
 **The question: what was revenue, and is the number still right after a late order,
 a duplicate, a crash or a restart?**
 
-This repo runs order events through two small pipelines. For fourteen failure
+This repo runs order events through two small pipelines. For sixteen failure
 scenarios it compares a wrong setup with a right setup. In every one a test
 asserts that the wrong setup misses the ground truth. The right number is checked
 against a ground truth computed straight from the generated orders, as an exact
@@ -25,9 +25,11 @@ Decimal (S5: no alert).
 | S10 | one record cannot be parsed | stuck at 400 of 999 rows | 999 + 1 dead letter |
 | S13 | upstream renames the amount field | GMV 51,478.09 for 96,096.07, no error | job stops; 96,096.07 once the parser is fixed |
 | S14 | upstream corrects an old order | 1,004.00 for 994.00 | 994.00 (cancel, then new order) |
+| S15 | upstream adds a "paid" event | 980.00 for 1,000.00 | 1,000.00 (unknown types kept apart) |
+| S16 | old and new job overlap in a deploy | 400 rows for 200 events | every event once (the second commit is refused) |
 | S12 | the shop's day is not the UTC day | 75.00 for 150.00 | 150.00 (window offset −8 h) |
 
-S1 to S5, S10, S13 and S14 run on Kafka → ClickHouse + Iceberg with a Python landing job. The
+S1 to S5, S10 and S13 to S16 run on Kafka → ClickHouse + Iceberg with a Python landing job. The
 others run on one PyFlink job that computes revenue per hour or per day. The full
 table, how each test forces the failure, and what each test does not show:
 [`docs/FINDINGS.md`](docs/FINDINGS.md).

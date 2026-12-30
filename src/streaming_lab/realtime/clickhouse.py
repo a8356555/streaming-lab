@@ -13,6 +13,7 @@ from decimal import Decimal
 import clickhouse_connect
 
 from streaming_lab.config import CONFIG, Config
+from streaming_lab.events.schema import EVENT_TYPES
 
 _GMV_EXPR = "sum(if(event_type='order_created', amount, -amount))"
 
@@ -24,7 +25,11 @@ def get_ch_client(cfg: Config = CONFIG):
 
 
 def create_pipeline(
-    client, cfg: Config = CONFIG, drift: bool = False, missing_amount_as_zero: bool = False
+    client,
+    cfg: Config = CONFIG,
+    drift: bool = False,
+    missing_amount_as_zero: bool = False,
+    any_event_type: bool = False,
 ) -> None:
     """Create the Kafka-engine -> MV -> MergeTree pipeline for cfg's topic/table.
 
@@ -37,6 +42,9 @@ def create_pipeline(
 
     ``missing_amount_as_zero=True`` is S13's wrong setup: the queue column cannot hold
     NULL, so ClickHouse fills a missing amount with 0. Tests only.
+
+    ``any_event_type=True`` is S15's wrong setup: a type this code does not know goes
+    into the orders table, where the GMV query subtracts it. Tests only.
     """
     target = cfg.ch_orders_table
     queue = f"{target}_queue"
@@ -47,6 +55,9 @@ def create_pipeline(
     event_type_expr = (
         "if(event_type='order_cancelled', 'order_created', event_type)" if drift else "event_type"
     )
+    accepted = "amount IS NOT NULL"
+    if not any_event_type:
+        accepted += f" AND event_type IN {EVENT_TYPES}"
     drop_pipeline(client, cfg)
     client.command(
         f"""
@@ -74,10 +85,10 @@ def create_pipeline(
         CREATE MATERIALIZED VIEW {mv} TO {target} AS
         SELECT event_id, order_id, {event_type_expr} AS event_type, amount, user_id,
                toDateTime64(event_time_ms/1000.0, 3, 'UTC') AS event_time
-        FROM {queue} WHERE amount IS NOT NULL
+        FROM {queue} WHERE {accepted}
         """
     )
-    # Rows without an amount are kept apart, so they can be counted.
+    # Rows without an amount or with an unknown type are kept apart, so they can be counted.
     client.command(
         f"""
         CREATE TABLE {rejected}
@@ -90,7 +101,7 @@ def create_pipeline(
         CREATE MATERIALIZED VIEW {rejected}_mv TO {rejected} AS
         SELECT event_id, order_id, event_type,
                toDateTime64(event_time_ms/1000.0, 3, 'UTC') AS event_time
-        FROM {queue} WHERE amount IS NULL
+        FROM {queue} WHERE NOT ({accepted})
         """
     )
 

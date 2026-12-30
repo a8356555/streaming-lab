@@ -47,9 +47,9 @@ SELECT
     user_id,
     toDateTime64(event_time_ms / 1000.0, 3, 'UTC') AS event_time
 FROM lake.orders_queue
-WHERE amount IS NOT NULL;
+WHERE amount IS NOT NULL AND event_type IN ('order_created', 'order_cancelled');
 
--- Rows without an amount are kept apart, so they can be counted.
+-- Rows without an amount or with an unknown type are kept apart, so they can be counted.
 CREATE TABLE IF NOT EXISTS lake.orders_ch_rejected
 (
     event_id   String,
@@ -67,4 +67,4 @@ SELECT
     event_type,
     toDateTime64(event_time_ms / 1000.0, 3, 'UTC') AS event_time
 FROM lake.orders_queue
-WHERE amount IS NULL;
+WHERE NOT (amount IS NOT NULL AND event_type IN ('order_created', 'order_cancelled'));

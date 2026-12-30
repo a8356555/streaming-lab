@@ -3,10 +3,10 @@
 > Every number here comes from a test run. Rows S1, S2, S4 and S5 were recorded on
 > 2026-12-26 and their tests passed again on 2026-12-29 (26 passed in 375 s,
 > with other jobs on the machine) and on 2026-12-30 (34 passed in 434 s). Rows S3 and S6 to
-> S12 were measured on 2026-12-29, S13 and S14 on 2026-12-30. Each section names the file it rests on.
+> S12 were measured on 2026-12-29, S13 to S16 on 2026-12-30. Each section names the file it rests on.
 
 The business question behind all of it: **what was revenue, and is the number
-still right after a late order, a duplicate, a crash or a restart?** S1 to S5, S10, S13 and S14 ask
+still right after a late order, a duplicate, a crash or a restart?** S1 to S5, S10 and S13 to S16 ask
 it of total GMV (gross merchandise value: created orders minus cancelled ones) on
 the Kafka to ClickHouse + Iceberg pipeline. S6 to S9, S11 and S12 ask it of
 revenue per hour or per day on a Flink job.
@@ -32,11 +32,13 @@ going through the system under test.
 | S12 | the shop's day is not the UTC day | one-day window without an offset | 15 Nov = 75.00 (truth 150.00); 100.00 is reported on 14 Nov | window offset of −8 h | 15 Nov = 150.00, 16 Nov = 25.00 | a daily report for a shop in Taipei (UTC+8) | `test_s12_day_boundary` |
 | S13 | upstream renames the field `amount` halfway | ClickHouse fills in 0; the landing job accepts any number of dead letters (S10) | 1,000 rows (right), GMV 51,478.09 (truth 96,096.07), no error; after the parser is fixed the lake still has 500 rows | the job stops at more than 10 dead letters in a batch; ClickHouse keeps rows without an amount apart | stops with 400 rows and stored offset 400; after the parser is fixed 1,000 rows and 96,096.07 in the lake | another team renames or drops a field without telling you | `test_s13_renamed_field` |
 | S14 | upstream corrects an old order from 10.00 to 4.00 | send the order again with a new `event_id` | 1,004.00 (truth 994.00) | cancel the old amount, then create the new one | 994.00 | a price is corrected after the order was sent | `test_s14_corrected_order` |
+| S15 | upstream adds the event type `order_paid` | ClickHouse stores any type; the GMV query subtracts whatever is not `order_created` | 5 of 100 orders paid: ClickHouse GMV 950.00, seam 980.00 (truth 1,000.00) | only the known types enter the orders table; others are kept apart | 1,000.00; 5 rejected rows and 5 dead letters | another team adds a status to a topic you read | `test_s15_new_event_type` |
+| S16 | old and new landing job run at the same time | a refused commit is tried again on the newest table | 400 rows for 200 events, GMV doubled | a refused commit stops the job | every event once | a deploy starts the new job before the old one has stopped | `test_s16_two_landing_jobs` |
 
 The 40% in S4 depends on where the test places the crash (after 20,000 of 50,000
 records). A crash at another point loses a different share.
 
-## S1 to S5, S10, S13 and S14: the Kafka to ClickHouse + Iceberg pipeline
+## S1 to S5, S10 and S13 to S16: the Kafka to ClickHouse + Iceberg pipeline
 
 Terms: the *lake* is the Iceberg table. The *seam query* reads one time T (the
 watermark: every event older than T is in the lake) and takes events before T from
@@ -191,6 +193,47 @@ the lake and the rest from ClickHouse.
   carries the time of the old order and is landed before the query. Until it is landed, it
   is a late event (S1).
 
+### S15 New event type
+
+- **Mechanism.** The GMV query adds `order_created` and subtracts everything else. That was
+  right as long as cancellations were the only other type. A payment event repeats the
+  amount of its order, so the order and its payment add up to 0. This was a bug of this repo:
+  ClickHouse took any type until S15. The landing job already refused unknown types.
+- **How the test forces it.** 100 orders of 10.00, then `order_paid` for the last 5. Wrong
+  (`any_event_type` in `create_pipeline`): ClickHouse holds 105 rows and a GMV of 950.00. The
+  seam gives 980.00. It takes events before T from the lake, which has no payments, so only
+  the two newest payments are subtracted. `reconcile` alerts on count and GMV. Right: the
+  view takes only the two known types. Seam and truth are 1,000.00, 5 rows are in
+  `<table>_rejected`, 5 records in the dead-letter topic, and there is no alert. In a hand run
+  with `docker/clickhouse/init.sql` on a new stack, a payment, a record without a type, a
+  record with `N/A` as amount and a line that is not JSON all went to the rejected rows; no
+  test covers that file.
+- **Limit.** The wrong number in the seam moves with T and disappears once T has passed the
+  payments, so a later look at the same day shows nothing. If the new type is common, the landing
+  job stops at the 11th in a batch (S13), and someone has to add the type to
+  `EVENT_TYPES` or drop it on purpose. `init.sql` has its own copy of the list, and as
+  in S13 a stack from before this change keeps the old view until `make down` and `make up`.
+  Nothing reads the rejected rows or raises an alert.
+
+### S16 Two landing jobs at once
+
+- **Mechanism.** Both jobs read their offsets from the same snapshot and then read the same
+  records. Kafka does not prevent this: the job assigns its partitions itself, so the consumer
+  group shares nothing out. Iceberg does. A commit names the snapshot it builds on, and the
+  catalog refuses it when that is no longer the current one. The data and the offsets are
+  in one commit (S4), so the refused job has changed neither. This already worked; nothing
+  in `src` changed. Retrying on the newest table breaks it, because the batch was read from the old offsets.
+- **How the test forces it.** Two jobs are created before either commits, then each runs one
+  batch of the same 200 events. Wrong (a subclass in the test that reloads the table and
+  appends again): 400 rows, 200 ids, GMV 38,970.66 for 19,485.33. Right: the second job
+  raises `CommitFailedException` ("branch main has changed"), the stored offsets are those of
+  the first, and the next start lands the following events. All 600 events are there once.
+- **Limit.** Both jobs run one after the other in one process, with pyiceberg 0.8.1 and a
+  sqlite catalog. Two containers and a deploy tool were not run. Which job stops depends on
+  timing, and it can be the new one. The refused job may already have written its bad records to the
+  dead-letter topic, so they are there twice (S10). The seam query hides the wrong
+  number, because it dedups by `event_id` (S2); a reader of the table itself sees it.
+
 ## S6 to S9, S11 and S12: revenue per hour or day on Flink
 
 Setup shared by all six (`src/streaming_lab/flink/hourly_revenue_job.py`,
@@ -320,10 +363,10 @@ Setup shared by all six (`src/streaming_lab/flink/hourly_revenue_job.py`,
   In a zone that changes its clocks, the offset is wrong for part of the year, and the
   days of the change have 23 or 25 hours.
 
-### Mutation checks for S3 and S6 to S14
+### Mutation checks for S3 and S6 to S16
 
 Each right-version test was run once with the fix removed and went red
-(2026-12-29; S13, S14 and the S10 offset row 2026-12-30), then the change was reverted:
+(2026-12-29; S13 to S16 and the S10 offset row 2026-12-30), then the change was reverted:
 
 | scenario | change | result |
 |---|---|---|
@@ -342,6 +385,10 @@ Each right-version test was run once with the fix removed and went red
 | S13 | ClickHouse view without the filter on `amount` | failed: 0 rows in the orders table, expected 500; ClickHouse cannot store NULL there and repeats the block |
 | S14 | right test without the cancellation | failed: 1,004.00, expected 994.00 |
 | S14 | cancellations not subtracted in the seam query | failed: 1,004.00, expected 994.00 |
+| S15 | ClickHouse view without the filter on the type | failed: 0 rejected rows, expected 5 |
+| S15 | rejected rows only for a missing amount | failed: 0 rejected rows, expected 5 |
+| S15 | only the orders view without the filter | failed: 105 rows in the orders table, expected 100 |
+| S16 | landing job appends again after a refused commit | failed: no error raised |
 
 ### How the Flink tests were run
 
@@ -365,7 +412,7 @@ near the end of 9 tests (14 job starts) in one process. The container reached it
 
 The CI job for these tests (`flink` in `.github/workflows/ci.yml`) passed on
 GitHub on 2026-12-29 for commit 230d2e9, in 4 min 17 s. CI passed again on 2026-12-30 for
-commit cc7af6b, which has S1 to S12. S13 and S14 have not run there yet.
+commit dc0d973, which has S1 to S14. S15 and S16 have not run there yet.
 
 ## Other Flink pitfalls, not tested here
 
@@ -479,7 +526,7 @@ Writing the boundaries down is the point of a correctness lab, not an admission.
 
 ## Known limitations and next steps
 
-L1–L3 above still apply. These come from the Phase 2 code (S1 to S5); the limits of S6 to S14 are in their sections:
+L1–L3 above still apply. These come from the Phase 2 code (S1 to S5); the limits of S6 to S16 are in their sections:
 
 - **No load test.** Throughput and latency of the landing job and the seam query
   are unknown. Planned in `docs/roadmap.md` (Phase 3), not done.
