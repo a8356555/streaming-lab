@@ -9,16 +9,15 @@ from __future__ import annotations
 
 import dataclasses
 import json
-from decimal import Decimal, InvalidOperation
+from decimal import InvalidOperation
 
 import pytest
-from confluent_kafka import Consumer, TopicPartition
 
 from streaming_lab.events import admin, generator, ground_truth
 from streaming_lab.events.schema import OrderEvent
 from streaming_lab.lake.landing_job import LandingJob, read_resume_state
 
-from chaos_helpers import produce_to_partitions
+from chaos_helpers import lake_totals, produce_to_partitions, read_dead_letters
 
 N = 1_000
 BATCH = 100
@@ -64,28 +63,6 @@ def _run(cfg) -> int:
     return LandingJob(cfg).run(idle_exit_ms=4000)
 
 
-def _lake(env, cfg) -> tuple[int, frozenset[str], Decimal]:
-    """(rows, event ids, GMV) read straight from the lake table, without dedup."""
-    rows = env.catalog.load_table(cfg.orders_identifier).scan().to_arrow().to_pylist()
-    gmv = sum((r["amount"] if r["event_type"] == "order_created" else -r["amount"] for r in rows), Decimal(0))
-    return len(rows), frozenset(r["event_id"] for r in rows), gmv
-
-
-def _dead_letters(cfg) -> list[dict]:
-    """Every record in the dead-letter topic: its headers plus the original value."""
-    consumer = Consumer({"bootstrap.servers": cfg.kafka_bootstrap, "group.id": f"check_{cfg.dead_letter_topic}"})
-    tp = TopicPartition(cfg.dead_letter_topic, 0, 0)
-    _, end = consumer.get_watermark_offsets(tp, timeout=10)
-    consumer.assign([tp])
-    out = []
-    while len(out) < end:
-        msg = consumer.poll(10)
-        assert msg is not None and not msg.error(), f"read {len(out)} of {end} dead letters"
-        out.append({**{k: v.decode() for k, v in msg.headers()}, "value": msg.value()})
-    consumer.close()
-    return out
-
-
 def test_wrong_poison_message_blocks_every_restart(env, cfg):
     gt = _produce(cfg, {POISON_OFFSET})
     assert gt.count == N - 1
@@ -93,18 +70,18 @@ def test_wrong_poison_message_blocks_every_restart(env, cfg):
     for _ in range(3):
         with pytest.raises(InvalidOperation):
             _run(no_dead_letters)
-        assert _lake(env, cfg)[0] == POISON_OFFSET
+        assert lake_totals(env.catalog, cfg)[0] == POISON_OFFSET
         assert read_resume_state(cfg).offsets == {0: POISON_OFFSET}
 
 
 def test_right_poison_message_goes_to_dead_letter_topic(env, cfg):
     gt = _produce(cfg, {POISON_OFFSET})
     assert _run(cfg) == N // BATCH
-    assert _lake(env, cfg) == (N - 1, gt.event_ids_below_t, gt.gmv)
+    assert lake_totals(env.catalog, cfg) == (N - 1, gt.event_ids_below_t, gt.gmv)
     assert gt.count == N - 1
     assert read_resume_state(cfg).offsets == {0: N}
 
-    [dead] = _dead_letters(cfg)
+    [dead] = read_dead_letters(cfg)
     assert (dead["source_topic"], dead["source_partition"], dead["source_offset"]) == (
         cfg.topic, "0", str(POISON_OFFSET),
     )
@@ -122,12 +99,14 @@ def test_right_poison_message_goes_to_dead_letter_topic(env, cfg):
     ],
 )
 def test_right_skipped_record_moves_the_stored_offset(env, cfg, n, bad):
+    # A whole bad batch is above the default limit (S13), so the limit is raised here.
+    cfg = dataclasses.replace(cfg, max_dead_letters_per_batch=BATCH)
     gt = _produce(cfg, bad, n)
     _run(cfg)
     assert read_resume_state(cfg).offsets == {0: n}
     assert _run(cfg) == 0  # a restart reads nothing again
-    assert _lake(env, cfg) == (n - len(bad), gt.event_ids_below_t, gt.gmv)
-    assert [int(d["source_offset"]) for d in _dead_letters(cfg)] == list(bad)
+    assert lake_totals(env.catalog, cfg) == (n - len(bad), gt.event_ids_below_t, gt.gmv)
+    assert [int(d["source_offset"]) for d in read_dead_letters(cfg)] == list(bad)
 
 
 def test_limit_crash_between_dead_letter_and_commit_repeats_the_dead_letter(env, cfg):
@@ -146,5 +125,5 @@ def test_limit_crash_between_dead_letter_and_commit_repeats_the_dead_letter(env,
     assert read_resume_state(cfg).offsets == {0: POISON_OFFSET}
 
     _run(cfg)
-    assert _lake(env, cfg) == (N - 1, gt.event_ids_below_t, gt.gmv)  # orders: exact
-    assert [d["source_offset"] for d in _dead_letters(cfg)] == [str(POISON_OFFSET)] * 2
+    assert lake_totals(env.catalog, cfg) == (N - 1, gt.event_ids_below_t, gt.gmv)  # orders: exact
+    assert [d["source_offset"] for d in read_dead_letters(cfg)] == [str(POISON_OFFSET)] * 2

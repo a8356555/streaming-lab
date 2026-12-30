@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from decimal import InvalidOperation
 
 import pyarrow as pa
-from confluent_kafka import OFFSET_BEGINNING, Consumer, Producer, TopicPartition
+from confluent_kafka import OFFSET_BEGINNING, Consumer, Message, Producer, TopicPartition
 
 from streaming_lab.config import CONFIG, Config
 from streaming_lab.events.schema import OrderEvent
@@ -48,6 +48,10 @@ K_OBS_LATENESS = "streaming-lab.watermark.observed_max_lateness_ms"
 # unknown event_type or a bad integer (ValueError), a missing field (KeyError), a
 # value of the wrong JSON type or no value at all (TypeError), a bad amount (InvalidOperation).
 PARSE_ERRORS = (ValueError, KeyError, TypeError, InvalidOperation)
+
+
+class TooManyDeadLetters(RuntimeError):
+    """One batch holds more unreadable records than the limit: suspect the format, not a record."""
 
 
 def _maybe_crash(fault_crash_after: int, reads: int) -> None:
@@ -174,15 +178,17 @@ class LandingJob:
                 f"dead letters not stored: {unsent} unsent, errors {self._dead_letter_errors}"
             )
 
-    def _commit_batch(self, batch: list[Record], skipped: dict[int, int]) -> None:
+    def _commit_batch(self, batch: list[Record], unreadable: list[tuple[Message, Exception]]) -> None:
         """Write Parquet + stamp offsets/watermark into ONE Iceberg snapshot.
 
-        ``skipped`` maps partition -> offset of the last record sent to the
-        dead-letter topic since the previous commit. The stored offset moves past it
-        too, also when it is the last record of the batch or ``batch`` is empty. Its
-        event time is unknown, so it does not move the watermark.
+        ``unreadable`` holds the records that could not be parsed since the previous
+        commit. They go to the dead-letter topic first. The stored offset moves past
+        them too, also when one is the last record of the batch or ``batch`` is empty.
+        Their event time is unknown, so they do not move the watermark.
         """
-        if skipped:
+        if unreadable:
+            for msg, error in unreadable:
+                self._send_dead_letter(msg, error)
             self._flush_dead_letters()
         events = [r.event for r in batch]
 
@@ -190,8 +196,8 @@ class LandingJob:
         next_offsets = dict(self.state.offsets)
         for r in batch:
             next_offsets[r.partition] = max(next_offsets.get(r.partition, -1), r.offset + 1)
-        for partition, offset in skipped.items():
-            next_offsets[partition] = max(next_offsets.get(partition, -1), offset + 1)
+        for msg, _ in unreadable:
+            next_offsets[msg.partition()] = max(next_offsets.get(msg.partition(), -1), msg.offset() + 1)
 
         # per-partition max event_time (monotonic merge with prior state)
         part_max = dict(self.state.per_partition_max_ms)
@@ -246,8 +252,8 @@ class LandingJob:
         after that many commits.
         """
         batch: list[Record] = []
-        skipped: dict[int, int] = {}  # partition -> last offset sent to the dead-letter topic
-        pending = 0  # records read since the last commit, skipped ones included
+        unreadable: list[tuple[Message, Exception]] = []  # sent to the dead-letter topic at commit
+        pending = 0  # records read since the last commit, unreadable ones included
         last_flush = time.time()
         last_msg = time.time()
         committed = 0
@@ -258,15 +264,15 @@ class LandingJob:
                 now = time.time()
                 if msg is None:
                     if pending and (now - last_flush) >= self.cfg.batch_max_seconds:
-                        self._commit_batch(batch, skipped)
+                        self._commit_batch(batch, unreadable)
                         committed += 1
-                        batch, skipped, pending = [], {}, 0
+                        batch, unreadable, pending = [], [], 0
                         last_flush = now
                         if max_batches and committed >= max_batches:
                             break
                     if idle_exit_ms and (now - last_msg) * 1000 >= idle_exit_ms:
                         if pending:
-                            self._commit_batch(batch, skipped)
+                            self._commit_batch(batch, unreadable)
                             committed += 1
                         break
                     continue
@@ -278,8 +284,14 @@ class LandingJob:
                 except PARSE_ERRORS as e:
                     if self._dead_letters is None:
                         raise
-                    self._send_dead_letter(msg, e)
-                    skipped[msg.partition()] = msg.offset()
+                    unreadable.append((msg, e))
+                    if len(unreadable) > self.cfg.max_dead_letters_per_batch:
+                        raise TooManyDeadLetters(
+                            f"{len(unreadable)} unreadable records in one batch, limit "
+                            f"{self.cfg.max_dead_letters_per_batch}; nothing of this batch is "
+                            f"committed. Last one: {type(e).__name__}: {e} "
+                            f"(partition {msg.partition()}, offset {msg.offset()})"
+                        ) from e
                 else:
                     batch.append(Record(msg.partition(), msg.offset(), event))
                 pending += 1
@@ -289,9 +301,9 @@ class LandingJob:
                 # advanced any offset here, so recovery loses nothing.
                 _maybe_crash(fault_crash_after, reads)
                 if pending >= self.cfg.batch_max_events or (now - last_flush) >= self.cfg.batch_max_seconds:
-                    self._commit_batch(batch, skipped)
+                    self._commit_batch(batch, unreadable)
                     committed += 1
-                    batch, skipped, pending = [], {}, 0
+                    batch, unreadable, pending = [], [], 0
                     last_flush = now
                     if max_batches and committed >= max_batches:
                         break

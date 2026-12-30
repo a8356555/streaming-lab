@@ -23,7 +23,9 @@ def get_ch_client(cfg: Config = CONFIG):
     )
 
 
-def create_pipeline(client, cfg: Config = CONFIG, drift: bool = False) -> None:
+def create_pipeline(
+    client, cfg: Config = CONFIG, drift: bool = False, missing_amount_as_zero: bool = False
+) -> None:
     """Create the Kafka-engine -> MV -> MergeTree pipeline for cfg's topic/table.
 
     Mirrors docker/clickhouse/init.sql but with configurable names so each test
@@ -32,22 +34,25 @@ def create_pipeline(client, cfg: Config = CONFIG, drift: bool = False) -> None:
     ``drift=True`` injects a one-sided bug into the CH transformation: cancellations
     are relabelled as creations, so CH GMV inflates versus the lake -- the
     "bugfix only one side" drift the reconciliation job is meant to catch.
+
+    ``missing_amount_as_zero=True`` is S13's wrong setup: the queue column cannot hold
+    NULL, so ClickHouse fills a missing amount with 0. Tests only.
     """
     target = cfg.ch_orders_table
     queue = f"{target}_queue"
     mv = f"{target}_mv"
+    rejected = f"{target}_rejected"
     group = f"ch_{target}_consumer"
+    amount_type = "Decimal(18,2)" if missing_amount_as_zero else "Nullable(Decimal(18,2))"
     event_type_expr = (
         "if(event_type='order_cancelled', 'order_created', event_type)" if drift else "event_type"
     )
-    client.command(f"DROP VIEW IF EXISTS {mv}")
-    client.command(f"DROP TABLE IF EXISTS {queue}")
-    client.command(f"DROP TABLE IF EXISTS {target}")
+    drop_pipeline(client, cfg)
     client.command(
         f"""
         CREATE TABLE {queue}
         (event_id String, order_id String, event_type String,
-         amount Decimal(18,2), user_id Int64, event_time_ms Int64)
+         amount {amount_type}, user_id Int64, event_time_ms Int64)
         ENGINE = Kafka SETTINGS
           kafka_broker_list = '{cfg.kafka_bootstrap}',
           kafka_topic_list = '{cfg.topic}',
@@ -69,7 +74,23 @@ def create_pipeline(client, cfg: Config = CONFIG, drift: bool = False) -> None:
         CREATE MATERIALIZED VIEW {mv} TO {target} AS
         SELECT event_id, order_id, {event_type_expr} AS event_type, amount, user_id,
                toDateTime64(event_time_ms/1000.0, 3, 'UTC') AS event_time
-        FROM {queue}
+        FROM {queue} WHERE amount IS NOT NULL
+        """
+    )
+    # Rows without an amount are kept apart, so they can be counted.
+    client.command(
+        f"""
+        CREATE TABLE {rejected}
+        (event_id String, order_id String, event_type String, event_time DateTime64(3,'UTC'))
+        ENGINE = MergeTree ORDER BY (event_time, event_id)
+        """
+    )
+    client.command(
+        f"""
+        CREATE MATERIALIZED VIEW {rejected}_mv TO {rejected} AS
+        SELECT event_id, order_id, event_type,
+               toDateTime64(event_time_ms/1000.0, 3, 'UTC') AS event_time
+        FROM {queue} WHERE amount IS NULL
         """
     )
 
@@ -77,8 +98,10 @@ def create_pipeline(client, cfg: Config = CONFIG, drift: bool = False) -> None:
 def drop_pipeline(client, cfg: Config = CONFIG) -> None:
     target = cfg.ch_orders_table
     client.command(f"DROP VIEW IF EXISTS {target}_mv")
+    client.command(f"DROP VIEW IF EXISTS {target}_rejected_mv")
     client.command(f"DROP TABLE IF EXISTS {target}_queue")
     client.command(f"DROP TABLE IF EXISTS {target}")
+    client.command(f"DROP TABLE IF EXISTS {target}_rejected")
 
 
 def total_count(client, cfg: Config = CONFIG) -> int:

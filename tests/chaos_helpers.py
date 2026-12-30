@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from decimal import Decimal
 
-from confluent_kafka import Producer
+from confluent_kafka import Consumer, Producer, TopicPartition
 
 from streaming_lab.config import Config
 
@@ -38,3 +39,25 @@ def run_clean(module: str, env: dict, *, final_idle_ms: int = 5000) -> None:
         [sys.executable, "-m", module, "--idle-exit-ms", str(final_idle_ms)], env=env
     )
     assert p.wait() == 0
+
+
+def lake_totals(catalog, cfg: Config) -> tuple[int, frozenset[str], Decimal]:
+    """(rows, event ids, GMV) read straight from the lake table, without dedup."""
+    rows = catalog.load_table(cfg.orders_identifier).scan().to_arrow().to_pylist()
+    gmv = sum((r["amount"] if r["event_type"] == "order_created" else -r["amount"] for r in rows), Decimal(0))
+    return len(rows), frozenset(r["event_id"] for r in rows), gmv
+
+
+def read_dead_letters(cfg: Config) -> list[dict]:
+    """Every record in the dead-letter topic: its headers plus the original value."""
+    consumer = Consumer({"bootstrap.servers": cfg.kafka_bootstrap, "group.id": f"check_{cfg.dead_letter_topic}"})
+    tp = TopicPartition(cfg.dead_letter_topic, 0, 0)
+    _, end = consumer.get_watermark_offsets(tp, timeout=10)
+    consumer.assign([tp])
+    out = []
+    while len(out) < end:
+        msg = consumer.poll(10)
+        assert msg is not None and not msg.error(), f"read {len(out)} of {end} dead letters"
+        out.append({**{k: v.decode() for k, v in msg.headers()}, "value": msg.value()})
+    consumer.close()
+    return out
