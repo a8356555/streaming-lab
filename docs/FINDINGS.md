@@ -2,11 +2,11 @@
 
 > Every number here comes from a test run. Rows S1, S2, S4 and S5 were recorded on
 > 2026-12-26 and their tests passed again on 2026-12-29 (26 passed in 375 s,
-> with other jobs on the machine). Rows S3 and S6 to
-> S12 were measured on 2026-12-29. Each section names the file it rests on.
+> with other jobs on the machine) and on 2026-12-30 (34 passed in 434 s). Rows S3 and S6 to
+> S12 were measured on 2026-12-29, S13 and S14 on 2026-12-30. Each section names the file it rests on.
 
 The business question behind all of it: **what was revenue, and is the number
-still right after a late order, a duplicate, a crash or a restart?** S1 to S5 and S10 ask
+still right after a late order, a duplicate, a crash or a restart?** S1 to S5, S10, S13 and S14 ask
 it of total GMV (gross merchandise value: created orders minus cancelled ones) on
 the Kafka to ClickHouse + Iceberg pipeline. S6 to S9, S11 and S12 ask it of
 revenue per hour or per day on a Flink job.
@@ -30,11 +30,13 @@ going through the system under test.
 | S10 | one record cannot be parsed | no error handling around the parser | 400 of 999 good rows after three runs; stored offset stays at 400 | the record goes to a dead-letter topic | 999 rows and GMV = ground truth; one dead letter (partition 0, offset 400, reason) | a producer writes `N/A` into the amount field | `test_s10_poison_message` |
 | S11 | the same order arrives twice inside an hour | sum every record | hour 0 = 200.00 (truth 100.00) | dedup by `event_id` inside the window function | 100.00 | a producer retries, and the job sums before anything dedups | `test_s11_duplicate_in_window` |
 | S12 | the shop's day is not the UTC day | one-day window without an offset | 15 Nov = 75.00 (truth 150.00); 100.00 is reported on 14 Nov | window offset of −8 h | 15 Nov = 150.00, 16 Nov = 25.00 | a daily report for a shop in Taipei (UTC+8) | `test_s12_day_boundary` |
+| S13 | upstream renames the field `amount` halfway | ClickHouse fills in 0; the landing job accepts any number of dead letters (S10) | 1,000 rows (right), GMV 51,478.09 (truth 96,096.07), no error; after the parser is fixed the lake still has 500 rows | the job stops at more than 10 dead letters in a batch; ClickHouse keeps rows without an amount apart | stops with 400 rows and stored offset 400; after the parser is fixed 1,000 rows and 96,096.07 in the lake | another team renames or drops a field without telling you | `test_s13_renamed_field` |
+| S14 | upstream corrects an old order from 10.00 to 4.00 | send the order again with a new `event_id` | 1,004.00 (truth 994.00) | cancel the old amount, then create the new one | 994.00 | a price is corrected after the order was sent | `test_s14_corrected_order` |
 
 The 40% in S4 depends on where the test places the crash (after 20,000 of 50,000
 records). A crash at another point loses a different share.
 
-## S1 to S5 and S10: the Kafka to ClickHouse + Iceberg pipeline
+## S1 to S5, S10, S13 and S14: the Kafka to ClickHouse + Iceberg pipeline
 
 Terms: the *lake* is the Iceberg table. The *seam query* reads one time T (the
 watermark: every event older than T is in the lake) and takes events before T from
@@ -101,7 +103,7 @@ the lake and the rest from ClickHouse.
   it asserts no alert.
 - **Limit.** A mistake made the same way on both sides does not show. If a producer
   starts to send cents where it sent dollars, no alert fires, because both paths are
-  wrong alike. Only tests call `reconcile`; nothing schedules it or delivers the alert.
+  wrong alike. S13 measures such a case. Only tests call `reconcile`; nothing schedules it or delivers the alert.
 
 ### S10 Poison message
 
@@ -119,8 +121,11 @@ the lake and the rest from ClickHouse.
   bytes; partition 0, offset 400 and the reason are in its headers. Four more cases
   check that the stored offset moves past a skipped record: the last record of a
   batch, a first batch and a last batch of only bad records, and one bad record alone
-  at the end of the topic.
-- **Limit.** The dead letter and the commit are two steps. The job stores the dead
+  at the end of the topic. These cases raise the limit that S13 added to 100.
+- **Limit.** This fix alone hides S13: when upstream changes the format, every new order
+  becomes a dead letter, the stored offset moves past it and the job looks healthy. Since
+  S13 the job stops at more than 10 dead letters in one batch.
+  The dead letter and the commit are two steps. The job stores the dead
   letter first. If it dies before the commit, the next run writes the same dead letter
   again; a test makes the commit fail once and finds two dead letters and 999 correct
   rows. A reader of that topic can dedup by source partition and offset.
@@ -128,7 +133,63 @@ the lake and the rest from ClickHouse.
   as `1.234` or `NaN`, still fails at the commit and blocks the job as before; this was
   seen in a hand run and has no test. A skipped record is missing from revenue until
   someone repairs it, and nothing here reads the dead-letter topic or raises an alert.
-  ClickHouse reads orders by its own path, which this test does not cover.
+  ClickHouse reads orders by its own path, which this test does not cover. In a hand run
+  with `docker/clickhouse/init.sql`, a record with `N/A` as amount and a record that is
+  not JSON each became an empty row with amount 0 and the date 1970. Since S13 both go
+  to the table of rejected rows.
+
+### S13 Renamed field
+
+- **Mechanism.** Upstream renames `amount` to `total_amount`. To this pipeline the amount is
+  missing. ClickHouse fills a missing field with the default of its type, which is 0. The
+  landing job cannot parse the record, and with the dead-letter topic of S10 it skips it.
+  Neither path raises an error. One bad record is a problem of that record; many in one
+  batch are a problem of the format, and skipping them is wrong.
+- **How the test forces it.** 1,000 orders in one partition, batches of 200, renamed from
+  offset 500 on. Wrong (queue column without `Nullable`, limit raised to 1,000): the seam
+  gives 1,000 rows and GMV 51,478.09, which is the GMV of the first 500. 500 dead letters,
+  stored offset 1,000. `reconcile` alerts on the counts (1,000 and 500 rows), not on GMV,
+  because both sides miss the same money. Then the parser is changed to accept both names.
+  A restart reads nothing and the lake stays at 500 rows.
+  Right (`max_dead_letters_per_batch`, default 10): the third batch holds 100 good and 100
+  renamed orders. The job raises at the 11th unreadable record and names the count, the
+  limit and the reason (`KeyError: 'amount'`). The lake has 400 rows, the stored offset is
+  400, the dead-letter topic is empty. A second start stops at the same place. After the
+  same change to the parser, a restart lands 1,000 rows with the ids and GMV of the ground truth.
+  ClickHouse: the queue column is `Nullable` and the view takes only rows with an amount.
+  The orders table holds 500 rows, `<table>_rejected` the ids of the other 500.
+- **Limit.** The job stops for good orders too, until someone acts. Nothing delivers the
+  error to a person.
+  With little traffic, a batch closes by time (2 s by default) before it holds 11 bad
+  records. Small batches can stay under the limit and drain into the dead-letter topic slowly.
+  With the ClickHouse fix but no limit in the landing job, both sides have the same 500
+  rows and `reconcile` raises no alert at all; a test shows this. The ClickHouse fix
+  removes the count alert of the wrong setup.
+  ClickHouse does not read its rejected rows again. Right after the repair the seam gives
+  598 rows and 65,017.57. It is exact once T has passed those orders, because the lake
+  has them; a test sends one later order to show it.
+  The repair works because the amount is still in the record under another name. If the
+  field is dropped, the amount is not in Kafka, and upstream has to send it again.
+  Only a missing amount is kept out of ClickHouse. Another missing field still gets a
+  default there; this was not run. `init.sql` runs on the first start only: a stack from before
+  this change needs `make down` and `make up`, which deletes its data.
+
+### S14 Corrected order
+
+- **Mechanism.** Rows are never updated (ADR-003), so a correction is one more record. Sent
+  with a new `event_id` it is one more order. Sent with the same `event_id` it looks like a
+  duplicate (S2), and the dedup keeps any one of the two. A cancellation of the old amount
+  followed by a new order gives the right sum. This already worked; nothing in `src` changed.
+- **How the test forces it.** 100 orders of 10.00 are landed, then order 5 is corrected to
+  4.00 in three ways. New `event_id`: 1,004.00. Same `event_id`: lake and ClickHouse each
+  store 4.00 and 10.00 under one id, and the seam gives 994.00 or 1,000.00. The answer
+  differed between runs, so the test asserts the two stored amounts and accepts both sums.
+  Cancellation plus new order: 994.00 = ground truth.
+- **Limit.** If upstream edits its database and sends no event, this pipeline cannot know.
+  Only a comparison with the source finds it. That is not built. Nothing checks that a
+  record sent again with the same `event_id` has the same content. The correction
+  carries the time of the old order and is landed before the query. Until it is landed, it
+  is a late event (S1).
 
 ## S6 to S9, S11 and S12: revenue per hour or day on Flink
 
@@ -259,10 +320,10 @@ Setup shared by all six (`src/streaming_lab/flink/hourly_revenue_job.py`,
   In a zone that changes its clocks, the offset is wrong for part of the year, and the
   days of the change have 23 or 25 hours.
 
-### Mutation checks for S3 and S6 to S12
+### Mutation checks for S3 and S6 to S14
 
 Each right-version test was run once with the fix removed and went red
-(2026-12-29), then the change was reverted:
+(2026-12-29; S13, S14 and the S10 offset row 2026-12-30), then the change was reverted:
 
 | scenario | change | result |
 |---|---|---|
@@ -275,6 +336,12 @@ Each right-version test was run once with the fix removed and went red
 | S10 | stored offset taken from the good records only | 3 of the 4 offset cases failed, for example with stored offset 900, expected 1,000. The case with a bad first batch passed, because later batches move the offset |
 | S11 | right test without the dedup | failed: hour 0 is 200.00, expected 100.00 |
 | S12 | right test without the window offset | failed: 14 November 100.00 and 15 November 75.00 |
+| S13 | landing job without the limit | failed: no error raised |
+| S13 | dead letters sent while reading, not at commit | failed: 22 dead letters after two stopped runs, expected 0 |
+| S13 | ClickHouse queue column without `Nullable` | failed: 1,000 rows in the orders table, expected 500 |
+| S13 | ClickHouse view without the filter on `amount` | failed: 0 rows in the orders table, expected 500; ClickHouse cannot store NULL there and repeats the block |
+| S14 | right test without the cancellation | failed: 1,004.00, expected 994.00 |
+| S14 | cancellations not subtracted in the seam query | failed: 1,004.00, expected 994.00 |
 
 ### How the Flink tests were run
 
@@ -297,8 +364,8 @@ near the end of 9 tests (14 job starts) in one process. The container reached it
 `make flink-test` therefore runs one pytest process per file.
 
 The CI job for these tests (`flink` in `.github/workflows/ci.yml`) passed on
-GitHub on 2026-12-29 for commit 230d2e9, in 4 min 17 s. That commit has S6 to S9 only.
-S10 to S12 and the new versions of S3 and S9 have not run there yet.
+GitHub on 2026-12-29 for commit 230d2e9, in 4 min 17 s. CI passed again on 2026-12-30 for
+commit cc7af6b, which has S1 to S12. S13 and S14 have not run there yet.
 
 ## Other Flink pitfalls, not tested here
 
@@ -412,7 +479,7 @@ Writing the boundaries down is the point of a correctness lab, not an admission.
 
 ## Known limitations and next steps
 
-L1–L3 above still apply. These come from the Phase 2 code (S1 to S5); the limits of S6 to S12 are in their sections:
+L1–L3 above still apply. These come from the Phase 2 code (S1 to S5); the limits of S6 to S14 are in their sections:
 
 - **No load test.** Throughput and latency of the landing job and the seam query
   are unknown. Planned in `docs/roadmap.md` (Phase 3), not done.

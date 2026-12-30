@@ -44,14 +44,25 @@ Not built, in rough order of value:
 
 Delivered: a dead-letter topic for the landing job (S10), dedup inside the window
 (S11), a day boundary in the shop's time zone (S12), a wrong seam count for S3 on the
-real pipeline, and S9 as a wrong amount of money instead of an empty field. These have
-not run on GitHub yet.
+real pipeline, and S9 as a wrong amount of money instead of an empty field. CI passed
+on 2026-12-30 for commit cc7af6b, which has all of them.
 
 Not built:
 - A check that a parsed order fits the lake table. An amount of `1.234` or `NaN` still
   blocks the landing job (FINDINGS, S10).
 - A dead-letter path in the Flink job, and a reader or an alert for the dead-letter topic.
 - Days in a zone with daylight saving time (S12).
+
+## Scenarios S13 and S14 — DONE (2026-12-30, see docs/FINDINGS.md)
+
+Delivered: a limit on dead letters per batch in the landing job, a ClickHouse table for
+rows without an amount (S13), and tests for three ways to correct an old order (S14). These
+have not run on GitHub yet.
+
+Not built:
+- A limit over time. Small batches can stay under the limit per batch (S13).
+- A way to read the rejected rows into ClickHouse again (S13).
+- A comparison with the source, for a change that upstream makes without an event (S14).
 
 ## Phase 3 — Load + FINDINGS + de-marketized README
 

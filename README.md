@@ -5,7 +5,7 @@
 **The question: what was revenue, and is the number still right after a late order,
 a duplicate, a crash or a restart?**
 
-This repo runs order events through two small pipelines. For twelve failure
+This repo runs order events through two small pipelines. For fourteen failure
 scenarios it compares a wrong setup with a right setup. In every one a test
 asserts that the wrong setup misses the ground truth. The right number is checked
 against a ground truth computed straight from the generated orders, as an exact
@@ -23,9 +23,11 @@ Decimal (S5: no alert).
 | S7, S8 | the job writes an hour twice: after a restore, or after a late order | 130.00 for 65.00; 325.00 for 175.00 | 65.00; 175.00 (sink keyed by hour) |
 | S9 | a day total is kept in a Python attribute | 65.00 for 205.00 after a restore | 205.00 (Flink state) |
 | S10 | one record cannot be parsed | stuck at 400 of 999 rows | 999 + 1 dead letter |
+| S13 | upstream renames the amount field | GMV 51,478.09 for 96,096.07, no error | job stops; 96,096.07 once the parser is fixed |
+| S14 | upstream corrects an old order | 1,004.00 for 994.00 | 994.00 (cancel, then new order) |
 | S12 | the shop's day is not the UTC day | 75.00 for 150.00 | 150.00 (window offset −8 h) |
 
-S1 to S5 and S10 run on Kafka → ClickHouse + Iceberg with a Python landing job. The
+S1 to S5, S10, S13 and S14 run on Kafka → ClickHouse + Iceberg with a Python landing job. The
 others run on one PyFlink job that computes revenue per hour or per day. The full
 table, how each test forces the failure, and what each test does not show:
 [`docs/FINDINGS.md`](docs/FINDINGS.md).
@@ -49,7 +51,7 @@ watermark T and splits: Iceberg for `event_time < T`, ClickHouse for `>= T`.
 | seam-combined GMV == ground truth (exact Decimal) | 10,037,799.94 == 10,037,799.94 |
 | seam split at T | lake 99,341 (<T) + ClickHouse 659 (>=T) |
 | survives `kill -9` of the landing job (4 hard kills) | no loss, no duplicate rows |
-| pipeline suite (`make demo`) | **26 passed in 375 s** (2026-12-29) |
+| pipeline suite (`make demo`) | **34 passed in 434 s** (2026-12-30) |
 | Flink suite (`make flink-test`) | **13 passed** in about 4 minutes (2026-12-29) |
 
 A crash between the Parquet write and the commit leaves a file that no snapshot
@@ -60,7 +62,7 @@ points to, and the batch is read again. It is never counted twice.
 ```bash
 make up      # start Redpanda + ClickHouse + MinIO + app (single node, all local)
 make init    # create the orders topic (4 partitions) + Iceberg table
-make demo    # run the pipeline suite -> 26 passed
+make demo    # run the pipeline suite -> 34 passed
 
 make flink-up    # build the Flink image, start Redpanda + ClickHouse + Flink only
 make flink-test  # run the Flink scenarios -> 13 passed

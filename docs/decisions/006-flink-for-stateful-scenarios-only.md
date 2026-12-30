@@ -59,5 +59,5 @@ tested here".
 ## Reversal trigger
 
 Drop the Flink part if the image or the JVM makes CI unreliable (the CI job passed
-on 2026-12-29 for commit 230d2e9, before S11 and S12). Extend it, with a new ADR, only when a scenario needs a real kill or a
+on 2026-12-30 for commit cc7af6b, with S6 to S9, S11 and S12). Extend it, with a new ADR, only when a scenario needs a real kill or a
 transactional sink; that needs periodic checkpoints and a way to gate on them.

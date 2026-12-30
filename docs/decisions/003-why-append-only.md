@@ -52,6 +52,8 @@ a different mechanism.
   own side of T. With one mutable row per order, the lake could say "created"
   while ClickHouse says "cancelled", and T only compares times, so it cannot tell
   which one is current.
+- **Evidence.** S14 in `docs/FINDINGS.md`: a cancellation plus a new order gives the right
+  GMV for a corrected order; sending the order again does not.
 - **Cost.** The repo has no query for the current status of one order; GMV is the
   only derived number. The sum does not check that a cancellation has a matching
   creation.
