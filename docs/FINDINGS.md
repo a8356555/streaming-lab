@@ -2,7 +2,7 @@
 
 > Every number here comes from a test run. Rows S1, S2, S4 and S5 were recorded on
 > 2026-12-26 and their tests passed again on 2026-12-29 (26 passed in 375 s,
-> with other jobs on the machine) and on 2026-12-30 (34 passed in 434 s). Rows S3 and S6 to
+> with other jobs on the machine) and on 2026-12-30 (40 passed in 509 s). Rows S3 and S6 to
 > S12 were measured on 2026-12-29, S13 to S16 on 2026-12-30. Each section names the file it rests on.
 
 The business question behind all of it: **what was revenue, and is the number

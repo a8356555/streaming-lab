@@ -53,7 +53,7 @@ watermark T and splits: Iceberg for `event_time < T`, ClickHouse for `>= T`.
 | seam-combined GMV == ground truth (exact Decimal) | 10,037,799.94 == 10,037,799.94 |
 | seam split at T | lake 99,341 (<T) + ClickHouse 659 (>=T) |
 | survives `kill -9` of the landing job (4 hard kills) | no loss, no duplicate rows |
-| pipeline suite (`make demo`) | **34 passed in 434 s** (2026-12-30) |
+| pipeline suite (`make demo`) | **40 passed in 509 s** (2026-12-30) |
 | Flink suite (`make flink-test`) | **13 passed** in about 4 minutes (2026-12-29) |
 
 A crash between the Parquet write and the commit leaves a file that no snapshot
@@ -64,7 +64,7 @@ points to, and the batch is read again. It is never counted twice.
 ```bash
 make up      # start Redpanda + ClickHouse + MinIO + app (single node, all local)
 make init    # create the orders topic (4 partitions) + Iceberg table
-make demo    # run the pipeline suite -> 34 passed
+make demo    # run the pipeline suite -> 40 passed
 
 make flink-up    # build the Flink image, start Redpanda + ClickHouse + Flink only
 make flink-test  # run the Flink scenarios -> 13 passed
